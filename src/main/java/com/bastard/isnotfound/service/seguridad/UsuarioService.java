@@ -1,19 +1,21 @@
 package com.bastard.isnotfound.service.seguridad;
 
+import com.bastard.isnotfound.dto.seguridad.request.ActualizarUsuarioRequest;
+import com.bastard.isnotfound.dto.seguridad.request.CrearUsuarioRequest;
+import com.bastard.isnotfound.dto.seguridad.response.UsuarioResponse;
+import com.bastard.isnotfound.exception.RecursoDuplicadoException;
+import com.bastard.isnotfound.exception.RecursoNoEncontradoException;
 import com.bastard.isnotfound.model.empresa.Sucursal;
-import com.bastard.isnotfound.model.seguridad.Permiso;
-import com.bastard.isnotfound.model.seguridad.Sesion;
+import com.bastard.isnotfound.model.seguridad.Rol;
 import com.bastard.isnotfound.model.seguridad.Usuario;
 import com.bastard.isnotfound.repository.empresa.SucursalRepository;
-import com.bastard.isnotfound.repository.seguridad.PermisoRepository;
-import com.bastard.isnotfound.repository.seguridad.SesionRepository;
+import com.bastard.isnotfound.repository.seguridad.RolRepository;
 import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.*;
 
 @Service
@@ -22,67 +24,60 @@ public class UsuarioService {
 
     private final UsuarioRepository usuarioRepository;
     private final SucursalRepository sucursalRepository;
-    private final PermisoRepository permisoRepository;
-    private final SesionRepository sesionRepository;
     private final PasswordEncoder passwordEncoder;
+    private final RolRepository rolRepository;
 
-    public Usuario registrarUsuario(
-        UUID sucursalId,
-        String nombre,
-        String apellido,
-        String correo,
-        String passwordPlana,
-        Set<UUID> permisoIds
-    ) {
-        if (usuarioRepository.existsByCorreo(correo)) {
-            throw new IllegalArgumentException("Ya existe un usuario registrado con el correo: " + correo);
+    public UsuarioResponse registrarUsuario(CrearUsuarioRequest usuarioRequest) {
+        if (usuarioRepository.existsByCorreo(usuarioRequest.correo().toLowerCase().trim())) {
+            throw new RecursoDuplicadoException("Correo ya registrado en el sistema");
         }
 
-        Sucursal sucursal = sucursalRepository.findById(sucursalId)
-            .orElseThrow(() -> new IllegalArgumentException("Sucursal no encontrada con ID: " + sucursalId));
+        Sucursal sucursal = sucursalRepository.findById(usuarioRequest.sucursalId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro la sucursal"));
 
-        Usuario usuario = new Usuario();
-        usuario.setSucursal(sucursal);
-        usuario.setNombre(nombre);
-        usuario.setApellido(apellido);
-        usuario.setCorreo(correo.toLowerCase().trim());
-        usuario.setPasswordHash(passwordEncoder.encode(passwordPlana));
-        usuario.setEstado(true);
-
-        if (permisoIds != null && !permisoIds.isEmpty()) {
-            List<Permiso> permisos = permisoRepository.findAllById(permisoIds);
-            usuario.setPermisos(new HashSet<>(permisos));
-        }
-
-        return usuarioRepository.save(usuario);
+        Rol rol = rolRepository.findById(usuarioRequest.rolId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro el rol"));
+        Usuario usuario = crearUsuario(usuarioRequest, sucursal, rol);
+        usuarioRepository.save(usuario);
+        return convertirUsuarioAResponse(usuario);
     }
 
-    public Usuario actualizarUsuario(
-        UUID usuarioId,
-        String nombre,
-        String apellido,
-        Set<UUID> permisoIds
-    ) {
-        Usuario usuario = usuarioRepository.findById(usuarioId)
-            .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado con ID: " + usuarioId));
+    public void actualizarUsuario(ActualizarUsuarioRequest usuarioRequest) {
 
-        if (nombre != null && !nombre.isBlank()) {
-            usuario.setNombre(nombre);
+        Usuario usuario = usuarioRepository.findById(usuarioRequest.usuarioId())
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "Usuario no encontrado con ID: " + usuarioRequest.usuarioId()));
+
+        if (usuarioRequest.nombre() != null && !usuarioRequest.nombre().isBlank()) {
+            usuario.setNombre(usuarioRequest.nombre());
         }
-        if (apellido != null && !apellido.isBlank()) {
-            usuario.setApellido(apellido);
+        if (usuarioRequest.apellido() != null && !usuarioRequest.apellido().isBlank()) {
+            usuario.setApellido(usuarioRequest.apellido());
         }
-        if (permisoIds != null) {
-            List<Permiso> permisos = permisoRepository.findAllById(permisoIds);
-            usuario.setPermisos(new HashSet<>(permisos));
+        if (usuarioRequest.sucursalId() != null) {
+            Sucursal sucursal = sucursalRepository.findById(usuarioRequest.sucursalId())
+                    .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro la sucursal"));
+            usuario.setSucursal(sucursal);
+        }
+        if (usuarioRequest.correo() != null && !usuarioRequest.correo().isBlank()) {
+            String correo = usuarioRequest.correo().toLowerCase().trim();
+            if (usuarioRepository.existsByCorreoAndIdNot(correo, usuarioRequest.usuarioId())) {
+                throw new RecursoDuplicadoException("Correo ya registrado en el sistema");
+            }
+            usuario.setCorreo(correo);
+        }
+        if (usuarioRequest.rolId() != null) {
+            Rol rol = rolRepository.findById(usuarioRequest.rolId())
+                    .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro el rol"));
+            usuario.setRol(rol);
         }
 
-        return usuarioRepository.save(usuario);
+        usuarioRepository.save(usuario);
     }
 
     public void actualizarPassword(UUID usuarioId, String nuevaPasswordPlana) {
         Usuario usuario = usuarioRepository.findById(usuarioId)
-            .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado con ID: " + usuarioId));
+                .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
 
         usuario.setPasswordHash(passwordEncoder.encode(nuevaPasswordPlana));
         usuarioRepository.save(usuario);
@@ -91,53 +86,84 @@ public class UsuarioService {
     @Transactional
     public void desactivarUsuario(UUID usuarioId) {
         Usuario usuario = usuarioRepository.findById(usuarioId)
-            .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado con ID: " + usuarioId));
+                .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado con ID: " + usuarioId));
 
         usuario.setEstado(false);
         usuarioRepository.save(usuario);
-
-        // RN006: Al desactivar un usuario se deben invalidar todas sus sesiones activas
-        List<Sesion> sesionesActivas = sesionRepository.findByUsuarioIdAndEstadoTrue(usuarioId);
-        for (Sesion sesion : sesionesActivas) {
-            sesion.setEstado(false);
-            sesion.setUltimaActividad(LocalDateTime.now());
-            sesionRepository.save(sesion);
-        }
     }
 
     public void reactivarUsuario(UUID usuarioId) {
         Usuario usuario = usuarioRepository.findById(usuarioId)
-            .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado con ID: " + usuarioId));
+                .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
 
         usuario.setEstado(true);
         usuarioRepository.save(usuario);
     }
 
-    public Usuario obtenerPorId(UUID usuarioId) {
-        return usuarioRepository.findById(usuarioId)
-            .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado con ID: " + usuarioId));
+    public UsuarioResponse obtenerPorId(UUID usuarioId) {
+        Usuario usuario = usuarioRepository.findById(usuarioId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
+        return convertirUsuarioAResponse(usuario);
     }
 
-    public Optional<Usuario> obtenerPorCorreo(String correo) {
-        return usuarioRepository.findByCorreo(correo.toLowerCase().trim());
+    public UsuarioResponse obtenerPorCorreo(String correo) {
+        Usuario usuario = usuarioRepository.findByCorreo(correo.toLowerCase().trim()).orElseThrow(
+                () -> new RecursoNoEncontradoException("Usuario no encontrado"));
+        return convertirUsuarioAResponse(usuario);
     }
 
-    public List<Usuario> listarTodos() {
-        return usuarioRepository.findAll();
+    public List<UsuarioResponse> listarTodos() {
+        List<Usuario> usuarios = usuarioRepository.findAll();
+        return convertirListAResponse(usuarios);
     }
 
-    public List<Usuario> listarPorSucursal(UUID sucursalId) {
-        return usuarioRepository.findBySucursalId(sucursalId);
+    public List<UsuarioResponse> listarPorSucursal(UUID sucursalId) {
+        List<Usuario> usuarios = usuarioRepository.findBySucursalId(sucursalId);
+        return convertirListAResponse(usuarios);
     }
 
-    public List<Usuario> listarPorEstado(Boolean estado) {
-        return usuarioRepository.findByEstado(estado);
+    public List<UsuarioResponse> listarPorEstado(Boolean estado) {
+        List<Usuario> usuarios = usuarioRepository.findByEstado(estado);
+        return convertirListAResponse(usuarios);
     }
 
-    public List<Usuario> buscarPorTexto(String texto) {
-        return usuarioRepository.findByNombreContainingIgnoreCaseOrApellidoContainingIgnoreCaseOrCorreoContainingIgnoreCase(
-            texto, texto, texto
-        );
+    public List<UsuarioResponse> buscarPorTexto(String texto) {
+        List<Usuario> usuarios = usuarioRepository
+                .findByNombreContainingIgnoreCaseOrApellidoContainingIgnoreCaseOrCorreoContainingIgnoreCase(
+                        texto, texto, texto);
+        return convertirListAResponse(usuarios);
+    }
+
+    public Usuario crearUsuario(CrearUsuarioRequest usuarioRequest, Sucursal sucursal, Rol rol) {
+        Usuario usuario = new Usuario();
+        usuario.setSucursal(sucursal);
+        usuario.setNombre(usuarioRequest.nombre());
+        usuario.setApellido(usuarioRequest.apellido());
+        usuario.setCorreo(usuarioRequest.correo().toLowerCase().trim());
+        usuario.setPasswordHash(passwordEncoder.encode(usuarioRequest.passwordPlana()));
+        usuario.setEstado(true);
+        usuario.setRol(rol);
+        return usuario;
+    }
+
+    public UsuarioResponse convertirUsuarioAResponse(Usuario usuario) {
+        return new UsuarioResponse(usuario.getSucursal().getNombre(),
+                usuario.getNombre(),
+                usuario.getApellido(),
+                usuario.getCorreo(),
+                usuario.getRol().getNombre());
+    }
+
+    public List<UsuarioResponse> convertirListAResponse(List<Usuario> usuarios) {
+        List<UsuarioResponse> usuarioResponses = new ArrayList<>();
+        for (Usuario usuario : usuarios) {
+            UsuarioResponse usuarioResponse = new UsuarioResponse(usuario.getSucursal().getNombre(),
+                    usuario.getNombre(),
+                    usuario.getApellido(),
+                    usuario.getCorreo(),
+                    usuario.getRol().getNombre());
+            usuarioResponses.add(usuarioResponse);
+        }
+        return usuarioResponses;
     }
 }
-

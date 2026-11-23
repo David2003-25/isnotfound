@@ -5,7 +5,6 @@ import com.bastard.isnotfound.repository.empresa.EmpresaRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,7 +22,7 @@ public class EmpresaService {
 
     public Empresa obtenerPorId(UUID id) {
         return empresaRepository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Empresa no encontrada con ID: " + id));
+                .orElseThrow(() -> new IllegalArgumentException("Empresa no encontrada con ID: " + id));
     }
 
     public Empresa guardarOActualizar(Empresa empresa) {
@@ -33,4 +32,3 @@ public class EmpresaService {
         return empresaRepository.save(empresa);
     }
 }
-

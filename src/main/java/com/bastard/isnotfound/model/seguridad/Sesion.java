@@ -20,17 +20,18 @@ public class Sesion implements Serializable {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
-    @Column(name = "id_sesion")
-    private UUID idSesion;
+    @Column(name = "id")
+    private UUID id;
 
     @NotNull
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "usuario_id", nullable = false)
     private Usuario usuario;
 
+    @Size(max = 36)
     @NotNull
-    @Column(name = "token", length = 32, nullable = false, unique = true)
-    private byte[] token;
+    @Column(name = "jti", nullable = false, unique = true, length = 36)
+    private String jti;
 
     @Column(name = "fecha_inicio", nullable = false)
     private LocalDateTime fechaInicio = LocalDateTime.now();
@@ -47,8 +48,8 @@ public class Sesion implements Serializable {
     @Column(name = "user_agent", length = 1024)
     private String userAgent;
 
-    @Column(name = "estado", nullable = false)
-    private Boolean estado = true;
+    @Column(name = "revocado", nullable = false)
+    private Boolean revocado = false;
 
     @Column(name = "ultima_actividad")
     private LocalDateTime ultimaActividad;
