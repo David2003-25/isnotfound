@@ -1,0 +1,164 @@
+package com.bastard.isnotfound.integration;
+
+import com.bastard.isnotfound.dto.inventario.request.RegistrarAjusteInventarioRequest;
+import com.bastard.isnotfound.dto.seguridad.request.CrearUsuarioRequest;
+import com.bastard.isnotfound.dto.seguridad.request.InicioSesionRequest;
+import com.bastard.isnotfound.dto.ventas.request.ItemVentaRequest;
+import com.bastard.isnotfound.dto.ventas.request.RegistrarVentaRequest;
+import com.bastard.isnotfound.model.catalogo.*;
+import com.bastard.isnotfound.model.empresa.*;
+import com.bastard.isnotfound.model.enums.*;
+import com.bastard.isnotfound.model.inventario.*;
+import com.bastard.isnotfound.model.seguridad.Usuario;
+import com.bastard.isnotfound.model.ventas.Cliente;
+import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
+import com.bastard.isnotfound.repository.empresa.SerieRepository;
+import com.bastard.isnotfound.repository.inventario.ProductoSucursalRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+/** Integration tests through the actual JWT filter and REST controllers.
+ *  Fixtures are deliberately inserted by test infrastructure, not via a cross-branch API.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test-h2")
+@Transactional
+class AislamientoSucursalesErpTest {
+    @Autowired private MockMvc mvc;
+    @Autowired private EntityManager em;
+    @Autowired private UsuarioRepository usuarios;
+    @Autowired private SerieRepository series;
+    @Autowired private ProductoSucursalRepository productosSucursales;
+    @Value("${inicial.admin.correo}") private String correo;
+    @Value("${inicial.admin.password}") private String password;
+    private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+    private Usuario admin, usuarioB;
+    private Sucursal a,b;
+    private Almacen almacenA,almacenB;
+    private Producto producto;
+    private Cliente cliente;
+    private Serie ventaA,facturaA,ventaB,facturaB;
+    private String tokenA,tokenB;
+
+    @BeforeEach
+    void preparar() throws Exception {
+        admin = usuarios.findByCorreo(correo).orElseThrow();
+        a = admin.getSucursal();
+        String sufijo = UUID.randomUUID().toString().substring(0,6).toUpperCase(Locale.ROOT);
+        b = new Sucursal(); b.setEmpresa(a.getEmpresa()); b.setCodigoEstablecimiento("B"+sufijo); b.setNombre("Sucursal B prueba"); em.persist(b);
+        usuarioB = new Usuario(); usuarioB.setSucursal(b); usuarioB.setRol(admin.getRol()); usuarioB.setNombre("Usuario"); usuarioB.setApellido("Sucursal B"); usuarioB.setCorreo("b."+sufijo.toLowerCase(Locale.ROOT)+"@test.com"); usuarioB.setPasswordHash(admin.getPasswordHash()); em.persist(usuarioB);
+        almacenA = almacen(a,"A"+sufijo); almacenB = almacen(b,"B"+sufijo);
+        Categoria categoria = new Categoria(); categoria.setNombre("Cat "+sufijo); em.persist(categoria);
+        UnidadMedida unidad = new UnidadMedida(); unidad.setNombre("Unid "+sufijo); unidad.setCodigo(sufijo); em.persist(unidad);
+        producto = new Producto(); producto.setCategoria(categoria); producto.setUnidadMedida(unidad); producto.setCodigoProducto("P"+sufijo); producto.setNombre("Producto aislamiento"); producto.setPrecioUnitarioVenta(new BigDecimal("10.00")); em.persist(producto);
+        ProductoSucursal pa = new ProductoSucursal(); pa.setProducto(producto); pa.setSucursal(a); pa.setStockMinimo(new BigDecimal("5")); em.persist(pa);
+        ProductoSucursal pb = new ProductoSucursal(); pb.setProducto(producto); pb.setSucursal(b); pb.setStockMinimo(BigDecimal.ZERO); em.persist(pb);
+        cliente = new Cliente(); cliente.setRuc("20987654321"); cliente.setRazonSocial("Cliente aislamiento"); em.persist(cliente);
+        ventaA=serieExistente(a,"VENTA"); facturaA=serieExistente(a,"FACTURA");
+        ventaB=serieNueva(b,"VENTA","V"+sufijo); facturaB=serieNueva(b,"FACTURA","F"+sufijo);
+        em.flush();
+        tokenA=login(admin.getCorreo(),a.getId()); tokenB=login(usuarioB.getCorreo(),b.getId());
+        ajuste(tokenA,almacenA,"10"); ajuste(tokenB,almacenB,"100");
+    }
+    private Almacen almacen(Sucursal sucursal,String codigo) { Almacen x=new Almacen(); x.setSucursal(sucursal); x.setCodigo(codigo); em.persist(x); return x; }
+    private Serie serieNueva(Sucursal sucursal,String tipo,String codigo) { Serie x=new Serie(); x.setSucursal(sucursal); x.setTipoDocumento(tipo); x.setSerie(codigo); em.persist(x); return x; }
+    private Serie serieExistente(Sucursal sucursal,String tipo) { return series.findBySucursalIdAndTipoDocumentoAndEstadoTrue(sucursal.getId(),tipo).getFirst(); }
+    private String login(String email,UUID sucursalId) throws Exception {
+        var res=mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new InicioSesionRequest(email,password))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.usuario.sucursalId").value(sucursalId.toString())).andReturn();
+        return json.readTree(res.getResponse().getContentAsString()).get("tokenAcceso").asText();
+    }
+    private void ajuste(String token,Almacen almacen,String cantidad) throws Exception {
+        mvc.perform(post("/api/inventario/ajuste").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new RegistrarAjusteInventarioRequest(almacen.getId(),producto.getId(),"EN",new BigDecimal(cantidad),"Carga prueba","Aislamiento"))))
+                .andExpect(status().isCreated());
+    }
+    private RegistrarVentaRequest solicitudVenta(Serie venta,Serie factura,String cantidad) {
+        return new RegistrarVentaRequest(cliente.getId(),null,Moneda.PEN,FormaPago.CONTADO,BigDecimal.ZERO,
+                List.of(new ItemVentaRequest(producto.getId(),new BigDecimal(cantidad),new BigDecimal("10"),BigDecimal.ZERO,"10")));
+    }
+    private JsonNode vender(String token,Serie venta,Serie factura,String cantidad) throws Exception {
+        return json.readTree(mvc.perform(post("/api/venta/registrar").header("Authorization","Bearer "+token).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(solicitudVenta(venta,factura,cantidad)))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    }
+    private JsonNode getJson(String token,String ruta) throws Exception {
+        return json.readTree(mvc.perform(get(ruta).header("Authorization","Bearer "+token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+    private void stock(String token,String fisico,String reserva,String disponible) throws Exception {
+        var p=getJson(token,"/api/producto/buscar/"+producto.getId());
+        assertThat(p.get("stockFisico").decimalValue()).isEqualByComparingTo(fisico);
+        assertThat(p.get("stockReservado").decimalValue()).isEqualByComparingTo(reserva);
+        assertThat(p.get("stockDisponible").decimalValue()).isEqualByComparingTo(disponible);
+    }
+    @Test
+    void reservasDisponibilidadYAlertasSonLocales() throws Exception {
+        stock(tokenA,"10","0","10"); stock(tokenB,"100","0","100");
+        JsonNode va=vender(tokenA,ventaA,facturaA,"6");
+        JsonNode vb=vender(tokenB,ventaB,facturaB,"20");
+        assertThat(va.get("numeroCompleto").asText()).startsWith(ventaA.getSerie()+"-");
+        assertThat(vb.get("numeroCompleto").asText()).startsWith(ventaB.getSerie()+"-");
+        stock(tokenA,"10","6","4"); stock(tokenB,"100","20","80");
+        assertThat(productosSucursales.findByProductoIdAndSucursalId(producto.getId(),a.getId()).orElseThrow().getStockReservado()).isEqualByComparingTo("6");
+        assertThat(productosSucursales.findByProductoIdAndSucursalId(producto.getId(),b.getId()).orElseThrow().getStockReservado()).isEqualByComparingTo("20");
+        String ventasA=getJson(tokenA,"/api/venta/listarTodo").toString();
+        assertThat(ventasA).contains(va.get("id").asText()).doesNotContain(vb.get("id").asText());
+        String titulo="Alerta de Stock Bajo: "+producto.getCodigoProducto();
+        assertThat(getJson(tokenA,"/api/notificaciones/misNotificaciones").toString()).contains(titulo);
+        assertThat(getJson(tokenB,"/api/notificaciones/misNotificaciones").toString()).doesNotContain(titulo);
+        assertThat(getJson(tokenA,"/api/auditoria/listar?size=100").toString()).doesNotContain(usuarioB.getId().toString());
+        mvc.perform(get("/api/venta/buscar/"+vb.get("id").asText()).header("Authorization","Bearer "+tokenA)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/comprobante/"+vb.get("factura").get("id").asText()+"/pdf").header("Authorization","Bearer "+tokenA)).andExpect(status().isNotFound());
+    }
+    @Test
+    void ventaSinSerieFacturaNoReservaNiConsumeCorrelativo() throws Exception {
+        long inicial = ventaA.getUltimoCorrelativo();
+        mvc.perform(patch("/api/serie/desactivar/"+facturaA.getId()).header("Authorization","Bearer "+tokenA)).andExpect(status().isNoContent());
+        mvc.perform(post("/api/venta/registrar").header("Authorization","Bearer "+tokenA).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(solicitudVenta(ventaA,facturaA,"2"))))
+                .andExpect(status().isConflict());
+        stock(tokenA,"10","0","10");
+        assertThat(series.findById(ventaA.getId()).orElseThrow().getUltimoCorrelativo()).isEqualTo(inicial);
+    }
+    @Test
+    void ventaNoPuedeUsarStockDeOtraSucursal() throws Exception {
+        mvc.perform(post("/api/venta/registrar").header("Authorization","Bearer "+tokenA).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(solicitudVenta(ventaA,facturaA,"11"))))
+                .andExpect(status().isBadRequest());
+        stock(tokenA,"10","0","10"); stock(tokenB,"100","0","100");
+    }
+    @Test
+    void almacenAjenoNoEsVisibleNiModificable() throws Exception {
+        assertThat(getJson(tokenA,"/api/almacen/listarTodo").toString()).contains(almacenA.getId().toString()).doesNotContain(almacenB.getId().toString());
+        assertThat(getJson(tokenA,"/api/inventario/stock/producto/"+producto.getId()).toString()).doesNotContain(almacenB.getId().toString());
+        mvc.perform(get("/api/inventario/stock/almacen/"+almacenB.getId()).header("Authorization","Bearer "+tokenA)).andExpect(status().isNotFound());
+        mvc.perform(patch("/api/almacen/desactivar/"+almacenB.getId()).header("Authorization","Bearer "+tokenA)).andExpect(status().isNotFound());
+    }
+    @Test
+    void usuariosSeAsignanAutomaticamenteYNoPuedenAdministrarOtraSucursal() throws Exception {
+        var request=new CrearUsuarioRequest(null,"Local","Prueba","local."+UUID.randomUUID()+"@test.com","ClaveSegura123!",admin.getRol().getId());
+        mvc.perform(post("/api/usuario/registrar").header("Authorization","Bearer "+tokenA).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.sucursalId").value(a.getId().toString()));
+        assertThat(getJson(tokenA,"/api/usuario/listarTodo").toString()).doesNotContain(usuarioB.getId().toString());
+        mvc.perform(get("/api/usuario/buscar/"+usuarioB.getId()).header("Authorization","Bearer "+tokenA)).andExpect(status().isNotFound());
+        var malicioso=new CrearUsuarioRequest(b.getId(),"Ajeno","Prueba","ajeno."+UUID.randomUUID()+"@test.com","ClaveSegura123!",admin.getRol().getId());
+        mvc.perform(post("/api/usuario/registrar").header("Authorization","Bearer "+tokenA).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(malicioso))).andExpect(status().isNotFound());
+    }
+}
