@@ -33,7 +33,7 @@ public class Almacen implements Serializable {
 
     @NotNull
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "sucursal_id", nullable = false)
+    @JoinColumn(name = "sucursal_id", nullable = false, updatable = false)
     private Sucursal sucursal;
 
     @ManyToOne(fetch = FetchType.LAZY)

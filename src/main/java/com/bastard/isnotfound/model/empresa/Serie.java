@@ -17,7 +17,7 @@ import java.util.UUID;
     name = "series",
     schema = "dbo",
     uniqueConstraints = {
-        @UniqueConstraint(name = "UQ_series_sucursal_tipo_serie", columnNames = {"sucursal_id", "tipo_documento", "serie"})
+        @UniqueConstraint(name = "UQ_series_tipo_serie", columnNames = {"tipo_documento", "serie"})
     }
 )
 @Getter
@@ -32,7 +32,7 @@ public class Serie implements Serializable {
 
     @NotNull
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "sucursal_id", nullable = false)
+    @JoinColumn(name = "sucursal_id", nullable = false, updatable = false)
     private Sucursal sucursal;
 
     @NotBlank
