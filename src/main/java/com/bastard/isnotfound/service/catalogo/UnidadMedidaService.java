@@ -1,10 +1,18 @@
 package com.bastard.isnotfound.service.catalogo;
 
+import com.bastard.isnotfound.dto.catalogo.request.ActualizarUnidadMedidaRequest;
+import com.bastard.isnotfound.dto.catalogo.request.CrearUnidadMedidaRequest;
+import com.bastard.isnotfound.dto.catalogo.response.UnidadMedidaResponse;
+import com.bastard.isnotfound.exception.RecursoDuplicadoException;
+import com.bastard.isnotfound.exception.RecursoNoEncontradoException;
 import com.bastard.isnotfound.model.catalogo.UnidadMedida;
 import com.bastard.isnotfound.repository.catalogo.UnidadMedidaRepository;
+import com.bastard.isnotfound.service.auditoria.AuditoriaService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -12,40 +20,98 @@ import java.util.List;
 public class UnidadMedidaService {
 
     private final UnidadMedidaRepository unidadMedidaRepository;
+    private final AuditoriaService auditoriaService;
 
-    public UnidadMedida crearUnidadMedida(String nombre, String codigo) {
+    @Transactional
+    public UnidadMedidaResponse crearUnidadMedida(CrearUnidadMedidaRequest request) {
+        String codigo = request.codigo().trim().toUpperCase();
         if (unidadMedidaRepository.existsByCodigo(codigo)) {
-            throw new IllegalArgumentException("Ya existe una unidad de medida con el código: " + codigo);
+            throw new RecursoDuplicadoException("Ya existe una unidad de medida con el código: " + codigo);
         }
         UnidadMedida unidad = new UnidadMedida();
-        unidad.setNombre(nombre.trim());
-        unidad.setCodigo(codigo.trim().toUpperCase());
-        return unidadMedidaRepository.save(unidad);
+        unidad.setNombre(request.nombre().trim());
+        unidad.setCodigo(codigo);
+        unidad.setEstado(true);
+
+        UnidadMedida guardada = unidadMedidaRepository.save(unidad);
+        auditoriaService.registrarEvento("PRODUCTOS", "CREAR", "UnidadMedida", guardada.getId().toString(),
+                "Unidad de medida creada: " + guardada.getCodigo());
+        return convertirUnidadMedidaAResponse(guardada);
     }
 
-    public UnidadMedida actualizarUnidadMedida(Integer id, String nombre, String codigo) {
-        UnidadMedida unidad = unidadMedidaRepository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Unidad de medida no encontrada con ID: " + id));
+    @Transactional
+    public UnidadMedidaResponse actualizarUnidadMedida(ActualizarUnidadMedidaRequest request) {
+        UnidadMedida unidad = unidadMedidaRepository.findById(request.id())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Unidad de medida no encontrada con ID: " + request.id()));
 
-        if (codigo != null && !codigo.equalsIgnoreCase(unidad.getCodigo())) {
-            if (unidadMedidaRepository.existsByCodigo(codigo)) {
-                throw new IllegalArgumentException("Ya existe una unidad de medida con el código: " + codigo);
+        if (request.codigo() != null && !request.codigo().isBlank() && !request.codigo().equalsIgnoreCase(unidad.getCodigo())) {
+            String nuevoCodigo = request.codigo().trim().toUpperCase();
+            if (unidadMedidaRepository.existsByCodigo(nuevoCodigo)) {
+                throw new RecursoDuplicadoException("Ya existe una unidad de medida con el código: " + nuevoCodigo);
             }
-            unidad.setCodigo(codigo.trim().toUpperCase());
+            unidad.setCodigo(nuevoCodigo);
         }
-        if (nombre != null) {
-            unidad.setNombre(nombre.trim());
+        if (request.nombre() != null && !request.nombre().isBlank()) {
+            unidad.setNombre(request.nombre().trim());
         }
-        return unidadMedidaRepository.save(unidad);
+
+        UnidadMedida guardada = unidadMedidaRepository.save(unidad);
+        auditoriaService.registrarEvento("PRODUCTOS", "ACTUALIZAR", "UnidadMedida", guardada.getId().toString(),
+                "Unidad de medida actualizada: " + guardada.getCodigo());
+        return convertirUnidadMedidaAResponse(guardada);
     }
 
-    public UnidadMedida obtenerPorId(Integer id) {
-        return unidadMedidaRepository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Unidad de medida no encontrada con ID: " + id));
+    @Transactional
+    public void desactivarUnidadMedida(Integer id) {
+        UnidadMedida unidad = unidadMedidaRepository.findById(id)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Unidad de medida no encontrada con ID: " + id));
+        unidad.setEstado(false);
+        unidadMedidaRepository.save(unidad);
+        auditoriaService.registrarEvento("PRODUCTOS", "DESACTIVAR", "UnidadMedida", id.toString(),
+                "Unidad de medida desactivada: " + unidad.getCodigo());
     }
 
-    public List<UnidadMedida> listarTodas() {
-        return unidadMedidaRepository.findAll();
+    @Transactional
+    public void reactivarUnidadMedida(Integer id) {
+        UnidadMedida unidad = unidadMedidaRepository.findById(id)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Unidad de medida no encontrada con ID: " + id));
+        unidad.setEstado(true);
+        unidadMedidaRepository.save(unidad);
+        auditoriaService.registrarEvento("PRODUCTOS", "REACTIVAR", "UnidadMedida", id.toString(),
+                "Unidad de medida reactivada: " + unidad.getCodigo());
+    }
+
+    @Transactional(readOnly = true)
+    public UnidadMedidaResponse obtenerPorId(Integer id) {
+        UnidadMedida unidad = unidadMedidaRepository.findById(id)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Unidad de medida no encontrada con ID: " + id));
+        return convertirUnidadMedidaAResponse(unidad);
+    }
+
+    @Transactional(readOnly = true)
+    public List<UnidadMedidaResponse> listarTodas() {
+        return convertirListAResponse(unidadMedidaRepository.findAll());
+    }
+
+    @Transactional(readOnly = true)
+    public List<UnidadMedidaResponse> listarActivas() {
+        return convertirListAResponse(unidadMedidaRepository.findByEstadoTrue());
+    }
+
+    public UnidadMedidaResponse convertirUnidadMedidaAResponse(UnidadMedida unidad) {
+        return new UnidadMedidaResponse(
+                unidad.getId(),
+                unidad.getNombre(),
+                unidad.getCodigo(),
+                unidad.getEstado()
+        );
+    }
+
+    public List<UnidadMedidaResponse> convertirListAResponse(List<UnidadMedida> unidades) {
+        List<UnidadMedidaResponse> responses = new ArrayList<>();
+        for (UnidadMedida u : unidades) {
+            responses.add(convertirUnidadMedidaAResponse(u));
+        }
+        return responses;
     }
 }
-

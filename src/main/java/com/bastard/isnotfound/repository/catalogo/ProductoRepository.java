@@ -2,6 +2,7 @@ package com.bastard.isnotfound.repository.catalogo;
 
 import com.bastard.isnotfound.model.catalogo.Producto;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -17,15 +18,32 @@ public interface ProductoRepository extends JpaRepository<Producto, UUID> {
     @Query("SELECT p FROM Producto p WHERE p.id = :id")
     Optional<Producto> findByIdForUpdate(@Param("id") UUID id);
 
+    @Override
+    @EntityGraph(attributePaths = {"categoria", "unidadMedida"})
+    List<Producto> findAll();
+
+    @EntityGraph(attributePaths = {"categoria", "unidadMedida"})
     Optional<Producto> findByCodigoProducto(String codigoProducto);
 
     boolean existsByCodigoProducto(String codigoProducto);
 
+    @EntityGraph(attributePaths = {"categoria", "unidadMedida"})
     List<Producto> findByCategoriaId(Integer categoriaId);
 
+    @EntityGraph(attributePaths = {"categoria", "unidadMedida"})
     List<Producto> findByEstado(Boolean estado);
 
-    @Query("SELECT p FROM Producto p WHERE p.estado = true AND (p.stockFisico - p.stockReservado - p.stockRevision) <= p.stockMinimo")
-    List<Producto> findProductosConBajoStock();
-}
 
+    @Query("""
+            SELECT CASE WHEN (
+                EXISTS (SELECT 1 FROM ProductoPresentacion pp WHERE pp.producto.id = :productoId)
+                OR EXISTS (SELECT 1 FROM MovimientoInventario m WHERE m.productoAlmacen.producto.id = :productoId)
+                OR EXISTS (SELECT 1 FROM DetallePedido dp WHERE dp.productoProveedor.producto.id = :productoId)
+                OR EXISTS (SELECT 1 FROM DetalleCompra dc WHERE dc.productoProveedor.producto.id = :productoId)
+                OR EXISTS (SELECT 1 FROM DetalleProforma dpf WHERE dpf.producto.id = :productoId)
+                OR EXISTS (SELECT 1 FROM DetalleVenta dv WHERE dv.producto.id = :productoId)
+                OR EXISTS (SELECT 1 FROM DetalleTraslado dt WHERE dt.producto.id = :productoId)
+            ) THEN true ELSE false END
+            """)
+    boolean tieneHistoriaOperativa(@Param("productoId") UUID productoId);
+}

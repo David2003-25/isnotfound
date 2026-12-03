@@ -47,7 +47,7 @@ public class Producto implements Serializable {
     @Column(name = "peso_unitario", precision = 18, scale = 3)
     private BigDecimal pesoUnitario;
 
-    @Column(name = "precio_unitario_venta", precision = 10, scale = 2)
+    @Column(name = "precio_unitario_venta", precision = 18, scale = 4)
     private BigDecimal precioUnitarioVenta;
 
     @NotNull
@@ -68,6 +68,9 @@ public class Producto implements Serializable {
 
     @Column(name = "stock_disponible", insertable = false, updatable = false)
     private BigDecimal stockDisponible;
+
+    @Column(name = "foto_url", length = 500)
+    private String fotoUrl;
 
     @Column(name = "estado", nullable = false)
     private Boolean estado = true;

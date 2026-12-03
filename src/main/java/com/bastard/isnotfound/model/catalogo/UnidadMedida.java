@@ -30,5 +30,8 @@ public class UnidadMedida implements Serializable {
     @Size(max = 10)
     @Column(name = "codigo", length = 10, nullable = false, unique = true)
     private String codigo;
+
+    @Column(name = "estado", nullable = false)
+    private Boolean estado = true;
 }
 

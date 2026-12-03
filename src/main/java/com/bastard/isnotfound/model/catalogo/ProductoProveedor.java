@@ -52,5 +52,8 @@ public class ProductoProveedor implements Serializable {
     @Size(max = 3)
     @Column(name = "moneda", length = 3)
     private String moneda;
+
+    @Column(name = "estado", nullable = false)
+    private Boolean estado = true;
 }
 
