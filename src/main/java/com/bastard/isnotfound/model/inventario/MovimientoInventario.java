@@ -37,7 +37,7 @@ public class MovimientoInventario implements Serializable {
     private Usuario usuario;
 
     @Column(name = "fecha_movimiento", nullable = false)
-    private LocalDateTime fechaMovimiento = LocalDateTime.now();
+    private LocalDateTime fechaMovimiento;
 
     @NotBlank
     @Size(max = 2)
