@@ -1,0 +1,12 @@
+.git
+.gitignore
+target
+secret.properties
+.env
+storage
+logs
+*.log
+*.md
+compose.yaml
+Dockerfile
+.dockerignore
