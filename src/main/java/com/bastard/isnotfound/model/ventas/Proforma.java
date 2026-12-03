@@ -1,8 +1,10 @@
 package com.bastard.isnotfound.model.ventas;
 
+import com.bastard.isnotfound.model.empresa.Serie;
+import com.bastard.isnotfound.model.enums.EstadoProforma;
+import com.bastard.isnotfound.model.enums.Moneda;
 import com.bastard.isnotfound.model.seguridad.Usuario;
 import jakarta.persistence.*;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
@@ -15,7 +17,13 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
-@Table(name = "proformas", schema = "dbo")
+@Table(
+    name = "proformas",
+    schema = "dbo",
+    uniqueConstraints = {
+        @UniqueConstraint(name = "UQ_proformas_serie_correlativo", columnNames = {"serie_id", "correlativo"})
+    }
+)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -36,13 +44,14 @@ public class Proforma implements Serializable {
     @JoinColumn(name = "usuario_id", nullable = false)
     private Usuario usuario;
 
-    @Size(max = 12)
-    @Column(name = "serie", length = 12)
-    private String serie;
+    @NotNull
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "serie_id", nullable = false)
+    private Serie serie;
 
-    @Size(max = 20)
-    @Column(name = "numero_correlativo", length = 20)
-    private String numeroCorrelativo;
+    @NotNull
+    @Column(name = "correlativo", nullable = false)
+    private Long correlativo;
 
     @NotNull
     @Column(name = "fecha_proforma", nullable = false)
@@ -52,32 +61,36 @@ public class Proforma implements Serializable {
     private LocalDate fechaVencimiento;
 
     @NotNull
-    @Column(name = "subtotal", precision = 10, scale = 2, nullable = false)
+    @Enumerated(EnumType.STRING)
+    @Column(name = "moneda", length = 3, nullable = false)
+    private Moneda moneda = Moneda.PEN;
+
+    @NotNull
+    @Column(name = "subtotal", precision = 18, scale = 2, nullable = false)
     private BigDecimal subtotal = BigDecimal.ZERO;
 
     @NotNull
-    @Column(name = "descuento", precision = 10, scale = 2, nullable = false)
+    @Column(name = "descuento", precision = 18, scale = 2, nullable = false)
     private BigDecimal descuento = BigDecimal.ZERO;
 
     @NotNull
-    @Column(name = "otros_cargos", precision = 10, scale = 2, nullable = false)
+    @Column(name = "otros_cargos", precision = 18, scale = 2, nullable = false)
     private BigDecimal otrosCargos = BigDecimal.ZERO;
 
     @NotNull
-    @Column(name = "igv", precision = 10, scale = 2, nullable = false)
+    @Column(name = "igv", precision = 18, scale = 2, nullable = false)
     private BigDecimal igv = BigDecimal.ZERO;
 
     @NotNull
-    @Column(name = "importe_total", precision = 10, scale = 2, nullable = false)
+    @Column(name = "importe_total", precision = 18, scale = 2, nullable = false)
     private BigDecimal importeTotal = BigDecimal.ZERO;
 
-    @NotBlank
-    @Size(max = 20)
+    @NotNull
+    @Enumerated(EnumType.STRING)
     @Column(name = "estado", length = 20, nullable = false)
-    private String estado;
+    private EstadoProforma estado = EstadoProforma.VIGENTE;
 
     @Size(max = 255)
     @Column(name = "observaciones", length = 255)
     private String observaciones;
 }
-

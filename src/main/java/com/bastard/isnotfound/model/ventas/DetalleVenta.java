@@ -41,11 +41,11 @@ public class DetalleVenta implements Serializable {
     private BigDecimal cantidad;
 
     @NotNull
-    @Column(name = "precio_unitario", precision = 10, scale = 2, nullable = false)
+    @Column(name = "precio_unitario", precision = 18, scale = 4, nullable = false)
     private BigDecimal precioUnitario;
 
     @NotNull
-    @Column(name = "descuento", precision = 10, scale = 2, nullable = false)
+    @Column(name = "descuento", precision = 18, scale = 2, nullable = false)
     private BigDecimal descuento = BigDecimal.ZERO;
 
     @Size(max = 2)
@@ -53,15 +53,10 @@ public class DetalleVenta implements Serializable {
     private String tipoAfeccion;
 
     @NotNull
-    @Column(name = "igv", precision = 10, scale = 2, nullable = false)
+    @Column(name = "igv", precision = 18, scale = 2, nullable = false)
     private BigDecimal igv = BigDecimal.ZERO;
 
     @NotNull
-    @Column(name = "total", precision = 10, scale = 2, nullable = false)
+    @Column(name = "total", precision = 18, scale = 2, nullable = false)
     private BigDecimal total;
-
-    @NotNull
-    @Column(name = "cantidad_despachada", precision = 18, scale = 3, nullable = false)
-    private BigDecimal cantidadDespachada = BigDecimal.ZERO;
 }
-

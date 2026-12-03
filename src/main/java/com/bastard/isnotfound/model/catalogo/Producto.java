@@ -50,25 +50,6 @@ public class Producto implements Serializable {
     @Column(name = "precio_unitario_venta", precision = 18, scale = 4)
     private BigDecimal precioUnitarioVenta;
 
-    @NotNull
-    @Column(name = "stock_minimo", precision = 18, scale = 3, nullable = false)
-    private BigDecimal stockMinimo = BigDecimal.ZERO;
-
-    @NotNull
-    @Column(name = "stock_fisico", precision = 18, scale = 3, nullable = false)
-    private BigDecimal stockFisico = BigDecimal.ZERO;
-
-    @NotNull
-    @Column(name = "stock_reservado", precision = 18, scale = 3, nullable = false)
-    private BigDecimal stockReservado = BigDecimal.ZERO;
-
-    @NotNull
-    @Column(name = "stock_revision", precision = 18, scale = 3, nullable = false)
-    private BigDecimal stockRevision = BigDecimal.ZERO;
-
-    @Column(name = "stock_disponible", insertable = false, updatable = false)
-    private BigDecimal stockDisponible;
-
     @Column(name = "foto_url", length = 500)
     private String fotoUrl;
 

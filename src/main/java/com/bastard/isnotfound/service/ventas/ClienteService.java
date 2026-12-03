@@ -1,10 +1,20 @@
 package com.bastard.isnotfound.service.ventas;
 
+import com.bastard.isnotfound.dto.ventas.request.ActualizarClienteRequest;
+import com.bastard.isnotfound.dto.ventas.request.CrearClienteRequest;
+import com.bastard.isnotfound.dto.ventas.response.ClienteResponse;
+import com.bastard.isnotfound.exception.RecursoDuplicadoException;
+import com.bastard.isnotfound.exception.RecursoNoEncontradoException;
 import com.bastard.isnotfound.model.ventas.Cliente;
 import com.bastard.isnotfound.repository.ventas.ClienteRepository;
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
+import com.bastard.isnotfound.service.auditoria.AuditoriaService;
 
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -13,92 +23,204 @@ import java.util.UUID;
 public class ClienteService {
 
     private final ClienteRepository clienteRepository;
+    private final AuditoriaService auditoriaService;
 
-    public Cliente registrarCliente(
-        String ruc,
-        String razonSocial,
-        String correoElectronico,
-        String telefono,
-        String ubigeo,
-        String departamento,
-        String provincia,
-        String distrito,
-        String direccion
-    ) {
+    @Transactional
+    public ClienteResponse registrarCliente(CrearClienteRequest request) {
+
+        String ruc = request.ruc().trim();
+
         if (clienteRepository.existsByRuc(ruc)) {
-            throw new IllegalArgumentException("Ya existe un cliente registrado con el RUC: " + ruc);
+            throw new RecursoDuplicadoException(
+                    "Ya existe un cliente registrado con el RUC: " + ruc);
         }
 
         Cliente cliente = new Cliente();
-        cliente.setRuc(ruc.trim());
-        cliente.setRazonSocial(razonSocial.trim());
-        cliente.setCorreoElectronico(correoElectronico);
-        cliente.setTelefono(telefono);
-        cliente.setUbigeo(ubigeo);
-        cliente.setDepartamento(departamento);
-        cliente.setProvincia(provincia);
-        cliente.setDistrito(distrito);
-        cliente.setDireccion(direccion);
+
+        cliente.setRuc(ruc);
+        cliente.setRazonSocial(request.razonSocial().trim());
+        cliente.setCorreoElectronico(request.correoElectronico());
+        cliente.setTelefono(request.telefono());
+        cliente.setUbigeo(request.ubigeo());
+        cliente.setDepartamento(request.departamento());
+        cliente.setProvincia(request.provincia());
+        cliente.setDistrito(request.distrito());
+        cliente.setDireccion(request.direccion());
         cliente.setEstado(true);
 
-        return clienteRepository.save(cliente);
+        Cliente guardado = clienteRepository.save(cliente);
+
+        auditoriaService.registrarEvento(
+                "VENTAS",
+                "REGISTRAR",
+                "Cliente",
+                guardado.getId().toString(),
+                "Cliente registrado: " + guardado.getRazonSocial()
+        );
+
+        return convertirClienteAResponse(guardado);
     }
 
-    public Cliente actualizarCliente(
-        UUID id,
-        String razonSocial,
-        String correoElectronico,
-        String telefono,
-        String ubigeo,
-        String departamento,
-        String provincia,
-        String distrito,
-        String direccion
-    ) {
-        Cliente cliente = clienteRepository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Cliente no encontrado con ID: " + id));
+    @Transactional
+    public ClienteResponse actualizarCliente(
+            ActualizarClienteRequest request) {
 
-        if (razonSocial != null) cliente.setRazonSocial(razonSocial.trim());
-        if (correoElectronico != null) cliente.setCorreoElectronico(correoElectronico);
-        if (telefono != null) cliente.setTelefono(telefono);
-        if (ubigeo != null) cliente.setUbigeo(ubigeo);
-        if (departamento != null) cliente.setDepartamento(departamento);
-        if (provincia != null) cliente.setProvincia(provincia);
-        if (distrito != null) cliente.setDistrito(distrito);
-        if (direccion != null) cliente.setDireccion(direccion);
+        Cliente cliente = clienteRepository.findById(request.id())
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "Cliente no encontrado con ID: " + request.id()));
 
-        return clienteRepository.save(cliente);
+        if (request.razonSocial() != null &&
+                !request.razonSocial().isBlank()) {
+
+            cliente.setRazonSocial(request.razonSocial().trim());
+        }
+
+        if (request.correoElectronico() != null) {
+            cliente.setCorreoElectronico(request.correoElectronico());
+        }
+
+        if (request.telefono() != null) {
+            cliente.setTelefono(request.telefono());
+        }
+
+        if (request.ubigeo() != null) {
+            cliente.setUbigeo(request.ubigeo());
+        }
+
+        if (request.departamento() != null) {
+            cliente.setDepartamento(request.departamento());
+        }
+
+        if (request.provincia() != null) {
+            cliente.setProvincia(request.provincia());
+        }
+
+        if (request.distrito() != null) {
+            cliente.setDistrito(request.distrito());
+        }
+
+        if (request.direccion() != null) {
+            cliente.setDireccion(request.direccion());
+        }
+
+        Cliente guardado = clienteRepository.save(cliente);
+
+        auditoriaService.registrarEvento(
+                "VENTAS",
+                "ACTUALIZAR",
+                "Cliente",
+                guardado.getId().toString(),
+                "Cliente actualizado: " + guardado.getRazonSocial()
+        );
+
+        return convertirClienteAResponse(guardado);
     }
 
+    @Transactional
     public void desactivarCliente(UUID id) {
+
         Cliente cliente = clienteRepository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Cliente no encontrado con ID: " + id));
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "Cliente no encontrado con ID: " + id));
+
+        if (!Boolean.TRUE.equals(cliente.getEstado())) {
+            return;
+        }
+
         cliente.setEstado(false);
         clienteRepository.save(cliente);
+
+        auditoriaService.registrarEvento(
+                "VENTAS",
+                "DESACTIVAR",
+                "Cliente",
+                id.toString(),
+                "Cliente desactivado: " + cliente.getRazonSocial()
+        );
     }
 
+    @Transactional
     public void reactivarCliente(UUID id) {
+
         Cliente cliente = clienteRepository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Cliente no encontrado con ID: " + id));
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "Cliente no encontrado con ID: " + id));
+
+        if (Boolean.TRUE.equals(cliente.getEstado())) {
+            return;
+        }
+
         cliente.setEstado(true);
         clienteRepository.save(cliente);
+
+        auditoriaService.registrarEvento(
+                "VENTAS",
+                "REACTIVAR",
+                "Cliente",
+                id.toString(),
+                "Cliente reactivado: " + cliente.getRazonSocial()
+        );
     }
 
-    public Cliente obtenerPorId(UUID id) {
-        return clienteRepository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Cliente no encontrado con ID: " + id));
+    @Transactional(readOnly = true)
+    public ClienteResponse obtenerPorId(UUID id) {
+
+        Cliente cliente = clienteRepository.findById(id)
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "Cliente no encontrado con ID: " + id));
+
+        return convertirClienteAResponse(cliente);
     }
 
-    public List<Cliente> listarTodos() {
-        return clienteRepository.findAll();
+    @Transactional(readOnly = true)
+    public List<ClienteResponse> listarTodos() {
+
+        return convertirListAResponse(
+                clienteRepository.findAll());
     }
 
-    public List<Cliente> listarPorEstado(Boolean estado) {
-        return clienteRepository.findByEstado(estado);
+    @Transactional(readOnly = true)
+    public List<ClienteResponse> listarPorEstado(Boolean estado) {
+
+        return convertirListAResponse(
+                clienteRepository.findByEstado(estado));
     }
 
-    public List<Cliente> buscarPorRazonSocial(String razonSocial) {
-        return clienteRepository.findByRazonSocialContainingIgnoreCase(razonSocial);
+    @Transactional(readOnly = true)
+    public List<ClienteResponse> buscarPorRazonSocial(
+            String razonSocial) {
+
+        return convertirListAResponse(
+                clienteRepository.findByRazonSocialContainingIgnoreCase(
+                        razonSocial));
+    }
+
+    public ClienteResponse convertirClienteAResponse(Cliente cliente) {
+
+        return new ClienteResponse(
+                cliente.getId(),
+                cliente.getRuc(),
+                cliente.getRazonSocial(),
+                cliente.getCorreoElectronico(),
+                cliente.getTelefono(),
+                cliente.getUbigeo(),
+                cliente.getDepartamento(),
+                cliente.getProvincia(),
+                cliente.getDistrito(),
+                cliente.getDireccion(),
+                cliente.getEstado()
+        );
+    }
+
+    public List<ClienteResponse> convertirListAResponse(
+            List<Cliente> clientes) {
+
+        List<ClienteResponse> responses = new ArrayList<>();
+
+        for (Cliente cliente : clientes) {
+            responses.add(convertirClienteAResponse(cliente));
+        }
+
+        return responses;
     }
 }
-
