@@ -1,6 +1,5 @@
 package com.bastard.isnotfound.model.compras;
 
-import com.bastard.isnotfound.model.catalogo.ProductoPresentacion;
 import com.bastard.isnotfound.model.catalogo.ProductoProveedor;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.DecimalMin;
@@ -35,25 +34,20 @@ public class DetalleCompra implements Serializable {
     @JoinColumn(name = "producto_proveedor_id", nullable = false)
     private ProductoProveedor productoProveedor;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "producto_presentacion_id")
-    private ProductoPresentacion productoPresentacion;
-
     @NotNull
     @DecimalMin("0.001")
     @Column(name = "cantidad", precision = 18, scale = 3, nullable = false)
     private BigDecimal cantidad;
 
     @NotNull
-    @Column(name = "precio_unitario", precision = 10, scale = 2, nullable = false)
+    @Column(name = "precio_unitario", precision = 18, scale = 4, nullable = false)
     private BigDecimal precioUnitario;
 
     @NotNull
-    @Column(name = "descuento", precision = 10, scale = 2, nullable = false)
+    @Column(name = "descuento", precision = 18, scale = 2, nullable = false)
     private BigDecimal descuento = BigDecimal.ZERO;
 
     @NotNull
-    @Column(name = "total", precision = 10, scale = 2, nullable = false)
+    @Column(name = "total", precision = 18, scale = 2, nullable = false)
     private BigDecimal total;
 }
-

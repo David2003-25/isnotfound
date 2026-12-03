@@ -1,24 +1,34 @@
 package com.bastard.isnotfound.service.compras;
 
-import com.bastard.isnotfound.model.catalogo.ProductoPresentacion;
+import com.bastard.isnotfound.dto.compras.request.ItemPedidoRequest;
+import com.bastard.isnotfound.dto.compras.request.RegistrarPedidoRequest;
+import com.bastard.isnotfound.dto.compras.response.DetallePedidoResponse;
+import com.bastard.isnotfound.dto.compras.response.PedidoResponse;
+import com.bastard.isnotfound.exception.RecursoNoEncontradoException;
+import com.bastard.isnotfound.exception.ReglaNegocioException;
 import com.bastard.isnotfound.model.catalogo.ProductoProveedor;
 import com.bastard.isnotfound.model.compras.DetallePedido;
 import com.bastard.isnotfound.model.compras.Pedido;
 import com.bastard.isnotfound.model.compras.Proveedor;
+import com.bastard.isnotfound.model.empresa.Serie;
+import com.bastard.isnotfound.model.enums.EstadoPedido;
 import com.bastard.isnotfound.model.seguridad.Usuario;
-import com.bastard.isnotfound.repository.catalogo.ProductoPresentacionRepository;
 import com.bastard.isnotfound.repository.catalogo.ProductoProveedorRepository;
-import com.bastard.isnotfound.repository.compras.CompraRepository;
 import com.bastard.isnotfound.repository.compras.DetallePedidoRepository;
 import com.bastard.isnotfound.repository.compras.PedidoRepository;
 import com.bastard.isnotfound.repository.compras.ProveedorRepository;
-import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
+import com.bastard.isnotfound.service.auditoria.AuditoriaService;
+import com.bastard.isnotfound.service.comun.CalculoImportesService;
+import com.bastard.isnotfound.service.empresa.SerieService;
+import com.bastard.isnotfound.service.seguridad.UsuarioActualService;
+import com.bastard.isnotfound.service.tiempo.FechaPeruService;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,124 +39,174 @@ public class PedidoService {
     private final PedidoRepository pedidoRepository;
     private final DetallePedidoRepository detallePedidoRepository;
     private final ProveedorRepository proveedorRepository;
-    private final UsuarioRepository usuarioRepository;
     private final ProductoProveedorRepository productoProveedorRepository;
-    private final ProductoPresentacionRepository productoPresentacionRepository;
-    private final CompraRepository compraRepository;
+    private final SerieService serieService;
+    private final UsuarioActualService usuarioActualService;
+    private final CalculoImportesService calculoImportesService;
+    private final AuditoriaService auditoriaService;
+    private final FechaPeruService fechaPeruService;
 
-    public static class ItemPedidoInput {
-        public UUID productoProveedorId;
-        public UUID productoPresentacionId;
-        public BigDecimal cantidad;
-        public BigDecimal precioUnitario;
-        public BigDecimal descuento;
-
-        public ItemPedidoInput(UUID productoProveedorId, UUID productoPresentacionId, BigDecimal cantidad, BigDecimal precioUnitario, BigDecimal descuento) {
-            this.productoProveedorId = productoProveedorId;
-            this.productoPresentacionId = productoPresentacionId;
-            this.cantidad = cantidad;
-            this.precioUnitario = precioUnitario;
-            this.descuento = descuento != null ? descuento : BigDecimal.ZERO;
-        }
-    }
-
-    public Pedido registrarPedido(
-        UUID usuarioId,
-        UUID proveedorId,
-        String serie,
-        String correlativo,
-        String moneda,
-        LocalDate fechaEstimada,
-        List<ItemPedidoInput> items
-    ) {
-        if (items == null || items.isEmpty()) {
-            throw new IllegalArgumentException("El pedido debe contener al menos un producto.");
+    @Transactional
+    public PedidoResponse registrarPedido(RegistrarPedidoRequest request) {
+        if (request.items() == null || request.items().isEmpty()) {
+            throw new ReglaNegocioException("El pedido debe contener al menos un producto");
         }
 
-        Usuario usuario = usuarioRepository.findById(usuarioId)
-            .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado con ID: " + usuarioId));
+        Usuario usuario = usuarioActualService.obtenerUsuario();
+        BigDecimal tasa = calculoImportesService.validarTasaImpuesto(request.tasaImpuesto());
 
-        Proveedor proveedor = proveedorRepository.findById(proveedorId)
-            .orElseThrow(() -> new IllegalArgumentException("Proveedor no encontrado con ID: " + proveedorId));
+        Proveedor proveedor = proveedorRepository.findById(request.proveedorId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Proveedor no encontrado con ID: " + request.proveedorId()));
+        if (!Boolean.TRUE.equals(proveedor.getEstado())) {
+            throw new ReglaNegocioException("El proveedor seleccionado está inactivo");
+        }
+
+        Serie serie = serieService.resolverSerie("PEDIDO", usuario.getSucursal().getId());
+        Long correlativo = serieService.generarSiguienteCorrelativo(serie.getId(), "PEDIDO", usuario.getSucursal().getId());
 
         Pedido pedido = new Pedido();
         pedido.setUsuario(usuario);
         pedido.setProveedor(proveedor);
         pedido.setSerie(serie);
         pedido.setCorrelativo(correlativo);
-        pedido.setFechaRegistro(LocalDateTime.now());
-        pedido.setMoneda(moneda != null ? moneda.toUpperCase().trim() : "PEN");
-        pedido.setFechaEstimada(fechaEstimada);
-        pedido.setEstado("REGISTRADO");
-
-        BigDecimal subtotal = BigDecimal.ZERO;
-        BigDecimal descuentos = BigDecimal.ZERO;
+        pedido.setFechaRegistro(fechaPeruService.ahora());
+        pedido.setMoneda(request.moneda());
+        pedido.setTasaImpuesto(tasa);
+        pedido.setFechaEstimada(request.fechaEstimada());
+        pedido.setEstado(EstadoPedido.REGISTRADO);
 
         Pedido pedidoGuardado = pedidoRepository.save(pedido);
+        List<DetallePedido> detallesGuardados = new ArrayList<>();
+        List<CalculoImportesService.ImporteLinea> lineasCalculadas = new ArrayList<>();
 
-        for (ItemPedidoInput item : items) {
-            ProductoProveedor pp = productoProveedorRepository.findById(item.productoProveedorId)
-                .orElseThrow(() -> new IllegalArgumentException("Asociación Producto-Proveedor no encontrada con ID: " + item.productoProveedorId));
-
-            ProductoPresentacion pres = null;
-            if (item.productoPresentacionId != null) {
-                pres = productoPresentacionRepository.findById(item.productoPresentacionId).orElse(null);
+        for (ItemPedidoRequest item : request.items()) {
+            ProductoProveedor pp = productoProveedorRepository.findById(item.productoProveedorId())
+                    .orElseThrow(() -> new RecursoNoEncontradoException("Asociación Producto-Proveedor no encontrada: " + item.productoProveedorId()));
+            if (!pp.getProveedor().getId().equals(proveedor.getId())) {
+                throw new ReglaNegocioException("La asociación Producto-Proveedor no corresponde al proveedor del pedido");
+            }
+            if (!Boolean.TRUE.equals(pp.getEstado()) || !Boolean.TRUE.equals(pp.getProducto().getEstado())) {
+                throw new ReglaNegocioException("El producto o su asociación con el proveedor está inactiva");
             }
 
-            BigDecimal totalLinea = item.cantidad.multiply(item.precioUnitario).subtract(item.descuento);
+            var imp = calculoImportesService.calcularLinea(item.cantidad(), item.precioUnitario(), item.descuento(), tasa);
+            lineasCalculadas.add(imp);
 
             DetallePedido detalle = new DetallePedido();
             detalle.setPedido(pedidoGuardado);
             detalle.setProductoProveedor(pp);
-            detalle.setProductoPresentacion(pres);
-            detalle.setCantidad(item.cantidad);
-            detalle.setPrecioUnitario(item.precioUnitario);
-            detalle.setDescuento(item.descuento);
-            detalle.setTotal(totalLinea);
-
-            detallePedidoRepository.save(detalle);
-
-            subtotal = subtotal.add(item.cantidad.multiply(item.precioUnitario));
-            descuentos = descuentos.add(item.descuento);
+            detalle.setCantidad(item.cantidad());
+            detalle.setPrecioUnitario(item.precioUnitario());
+            detalle.setDescuento(imp.descuento());
+            detalle.setTotal(imp.neto());
+            detallesGuardados.add(detallePedidoRepository.save(detalle));
         }
 
-        BigDecimal base = subtotal.subtract(descuentos);
-        BigDecimal igv = base.multiply(new BigDecimal("0.18"));
-        BigDecimal importeTotal = base.add(igv);
+        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, request.otrosCargos());
+        pedidoGuardado.setSubtotal(doc.subtotal());
+        pedidoGuardado.setDescuentos(doc.descuento());
+        pedidoGuardado.setIgv(doc.igv());
+        pedidoGuardado.setOtrosCargos(doc.otrosCargos());
+        pedidoGuardado.setImporteTotal(doc.total());
+        pedidoGuardado = pedidoRepository.save(pedidoGuardado);
 
-        pedidoGuardado.setSubtotal(subtotal);
-        pedidoGuardado.setDescuentos(descuentos);
-        pedidoGuardado.setIgv(igv);
-        pedidoGuardado.setImporteTotal(importeTotal);
+        auditoriaService.registrarEvento("COMPRAS", "REGISTRAR", "Pedido", pedidoGuardado.getId().toString(),
+                "Pedido registrado: " + serie.getSerie() + "-" + String.format("%06d", correlativo));
 
-        return pedidoRepository.save(pedidoGuardado);
+        return convertirPedidoAResponse(pedidoGuardado, detallesGuardados);
     }
 
+    @Transactional
     public void cancelarPedido(UUID pedidoId) {
-        if (compraRepository.existsByPedidoId(pedidoId)) {
-            throw new IllegalStateException("No se puede cancelar un pedido que ya cuenta con una compra registrada.");
+        Pedido pedido = pedidoRepository.findByIdForUpdate(pedidoId).filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId()))
+                .orElseThrow(() -> new RecursoNoEncontradoException("Pedido no encontrado con ID: " + pedidoId));
+        if (pedido.getEstado() != EstadoPedido.REGISTRADO) {
+            throw new ReglaNegocioException("Solo se puede cancelar un pedido en estado REGISTRADO");
         }
-        Pedido pedido = pedidoRepository.findById(pedidoId)
-            .orElseThrow(() -> new IllegalArgumentException("Pedido no encontrado con ID: " + pedidoId));
-        pedido.setEstado("CANCELADO");
+        pedido.setEstado(EstadoPedido.CANCELADO);
         pedidoRepository.save(pedido);
+        auditoriaService.registrarEvento("COMPRAS", "CANCELAR", "Pedido", pedidoId.toString(),
+                "Pedido cancelado");
     }
 
-    public Pedido obtenerPorId(UUID id) {
-        return pedidoRepository.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Pedido no encontrado con ID: " + id));
+    @Transactional(readOnly = true)
+    public List<PedidoResponse> listarTodos() {
+        return convertirListPedidosAResponse(pedidoRepository.findBySerieSucursalId(usuarioActualService.obtenerSucursalId()));
     }
 
-    public List<Pedido> listarPorProveedor(UUID proveedorId) {
-        return pedidoRepository.findByProveedorId(proveedorId);
+    @Transactional(readOnly = true)
+    public PedidoResponse obtenerPorId(UUID id) {
+        Pedido pedido = pedidoRepository.findByIdAndSerieSucursalId(id, usuarioActualService.obtenerSucursalId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Pedido no encontrado con ID: " + id));
+        return convertirPedidoAResponse(pedido, detallePedidoRepository.findByPedidoId(id));
     }
 
-    public List<Pedido> listarPorEstado(String estado) {
-        return pedidoRepository.findByEstado(estado);
+    @Transactional(readOnly = true)
+    public List<PedidoResponse> listarPorProveedor(UUID proveedorId) {
+        return convertirListPedidosAResponse(pedidoRepository.findByProveedorId(proveedorId).stream().filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList());
     }
 
-    public List<DetallePedido> listarDetalles(UUID pedidoId) {
-        return detallePedidoRepository.findByPedidoId(pedidoId);
+    @Transactional(readOnly = true)
+    public List<PedidoResponse> listarPorEstado(String estado) {
+        EstadoPedido est = EstadoPedido.valueOf(estado.trim().toUpperCase());
+        return convertirListPedidosAResponse(pedidoRepository.findByEstado(est).stream().filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<DetallePedidoResponse> listarDetalles(UUID pedidoId) {
+        pedidoRepository.findByIdAndSerieSucursalId(pedidoId, usuarioActualService.obtenerSucursalId()).orElseThrow(() -> new RecursoNoEncontradoException("Documento no encontrado"));
+        return convertirListDetallesAResponse(detallePedidoRepository.findByPedidoId(pedidoId));
+    }
+
+    public PedidoResponse convertirPedidoAResponse(Pedido p, List<DetallePedido> detalles) {
+        String numCompleto = p.getSerie().getSerie() + "-" + String.format("%06d", p.getCorrelativo());
+        return new PedidoResponse(
+                p.getId(),
+                p.getUsuario().getId(),
+                p.getUsuario().getNombre() + " " + p.getUsuario().getApellido(),
+                p.getProveedor().getId(),
+                p.getProveedor().getRazonSocial(),
+                p.getSerie().getId(),
+                p.getSerie().getSerie(),
+                p.getCorrelativo(),
+                numCompleto,
+                p.getFechaRegistro(),
+                p.getFechaEstimada(),
+                p.getEstado(),
+                p.getMoneda(),
+                p.getTasaImpuesto(),
+                p.getSubtotal(),
+                p.getDescuentos(),
+                p.getIgv(),
+                p.getOtrosCargos(),
+                p.getImporteTotal(),
+                convertirListDetallesAResponse(detalles)
+        );
+    }
+
+    public List<PedidoResponse> convertirListPedidosAResponse(List<Pedido> pedidos) {
+        return pedidos.stream()
+                .map(p -> convertirPedidoAResponse(p, detallePedidoRepository.findByPedidoId(p.getId())))
+                .toList();
+    }
+
+    public DetallePedidoResponse convertirDetallePedidoAResponse(DetallePedido d) {
+        var prod = d.getProductoProveedor().getProducto();
+        return new DetallePedidoResponse(
+                d.getId(),
+                d.getProductoProveedor().getId(),
+                prod.getId(),
+                prod.getCodigoProducto(),
+                prod.getNombre(),
+                prod.getUnidadMedida().getNombre(),
+                d.getCantidad(),
+                d.getPrecioUnitario(),
+                d.getDescuento(),
+                d.getTotal()
+        );
+    }
+
+    public List<DetallePedidoResponse> convertirListDetallesAResponse(List<DetallePedido> detalles) {
+        return detalles.stream().map(this::convertirDetallePedidoAResponse).toList();
     }
 }
-

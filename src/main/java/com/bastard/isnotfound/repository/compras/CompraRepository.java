@@ -19,5 +19,8 @@ public interface CompraRepository extends JpaRepository<Compra, UUID> {
     boolean existsByPedidoId(UUID pedidoId);
 
     List<Compra> findByFechaRegistroBetween(LocalDateTime inicio, LocalDateTime fin);
+
+    java.util.List<Compra> findBySerieSucursalId(java.util.UUID sucursalId);
+    java.util.Optional<Compra> findByIdAndSerieSucursalId(java.util.UUID id, java.util.UUID sucursalId);
 }
 
