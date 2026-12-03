@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.bastard.isnotfound.service.seguridad.AuthService;
 
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test-h2")
 @AutoConfigureMockMvc
 class CorsSecurityTest {
 

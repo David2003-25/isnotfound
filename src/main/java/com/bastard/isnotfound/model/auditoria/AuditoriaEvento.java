@@ -26,6 +26,10 @@ public class AuditoriaEvento implements Serializable {
     private UUID idAuditoria;
 
     @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sucursal_id", updatable = false)
+    private com.bastard.isnotfound.model.empresa.Sucursal sucursal;
+
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "usuario_id")
     private Usuario usuario;
 
@@ -53,7 +57,7 @@ public class AuditoriaEvento implements Serializable {
     private String entidadId;
 
     @Column(name = "fecha", nullable = false, updatable = false)
-    private LocalDateTime fecha = LocalDateTime.now();
+    private LocalDateTime fecha;
 
     @Size(max = 500)
     @Column(name = "descripcion", length = 500)

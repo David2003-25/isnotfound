@@ -22,112 +22,100 @@ import com.bastard.isnotfound.service.seguridad.AuthService;
 import com.bastard.isnotfound.service.seguridad.UsuarioService;
 
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test-h2")
 @AutoConfigureMockMvc
 class SecurityRespuestasHttpTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+        @Autowired
+        private MockMvc mockMvc;
 
-    @MockitoBean
-    private AuthService authService;
+        @MockitoBean
+        private AuthService authService;
 
-    @MockitoBean
-    private UsuarioService usuarioService;
+        @MockitoBean
+        private UsuarioService usuarioService;
 
-    @Test
-    void debeResponder401SinToken() throws Exception {
+        @Test
+        void debeResponder401SinToken() throws Exception {
 
-        mockMvc.perform(get("/api/usuario/listarTodo"))
-            .andExpect(status().isUnauthorized())
-            .andExpect(content().contentTypeCompatibleWith(
-                MediaType.APPLICATION_JSON
-            ))
-            .andExpect(jsonPath("$.status").value(401))
-            .andExpect(jsonPath("$.message")
-                .value("No autenticado"));
+                mockMvc.perform(get("/api/usuario/listarTodo"))
+                                .andExpect(status().isUnauthorized())
+                                .andExpect(content().contentTypeCompatibleWith(
+                                                MediaType.APPLICATION_JSON))
+                                .andExpect(jsonPath("$.status").value(401))
+                                .andExpect(jsonPath("$.message")
+                                                .value("No autenticado"));
 
-        verifyNoInteractions(authService);
-    }
+                verifyNoInteractions(authService);
+        }
 
-    @Test
-    void debeResponder401ConTokenInvalido() throws Exception {
+        @Test
+        void debeResponder401ConTokenInvalido() throws Exception {
 
-        when(authService.validarToken("token-invalido"))
-            .thenThrow(
-                new BadCredentialsException("Token inválido")
-            );
+                when(authService.validarToken("token-invalido"))
+                                .thenThrow(
+                                                new BadCredentialsException("Token inválido"));
 
-        mockMvc.perform(
-                get("/api/usuario/listarTodo")
-                    .header(
-                        "Authorization",
-                        "Bearer token-invalido"
-                    )
-            )
-            .andExpect(status().isUnauthorized())
-            .andExpect(content().contentTypeCompatibleWith(
-                MediaType.APPLICATION_JSON
-            ))
-            .andExpect(jsonPath("$.status").value(401))
-            .andExpect(jsonPath("$.message")
-                .value("No autenticado"));
-    }
+                mockMvc.perform(
+                                get("/api/usuario/listarTodo")
+                                                .header(
+                                                                "Authorization",
+                                                                "Bearer token-invalido"))
+                                .andExpect(status().isUnauthorized())
+                                .andExpect(content().contentTypeCompatibleWith(
+                                                MediaType.APPLICATION_JSON))
+                                .andExpect(jsonPath("$.status").value(401))
+                                .andExpect(jsonPath("$.message")
+                                                .value("No autenticado"));
+        }
 
-    @Test
-    void debeResponder403SinModuloUsuarios() throws Exception {
+        @Test
+        void debeResponder403SinModuloUsuarios() throws Exception {
 
-        SesionAutenticada sesion = new SesionAutenticada(
-            UUID.randomUUID(),
-            UUID.randomUUID().toString(),
-            List.of(new SimpleGrantedAuthority("VENTAS"))
-        );
+                SesionAutenticada sesion = new SesionAutenticada(
+                                UUID.randomUUID(),
+                                UUID.randomUUID().toString(),
+                                List.of(new SimpleGrantedAuthority("VENTAS")));
 
-        when(authService.validarToken("token-ventas"))
-            .thenReturn(sesion);
+                when(authService.validarToken("token-ventas"))
+                                .thenReturn(sesion);
 
-        mockMvc.perform(
-                get("/api/usuario/listarTodo")
-                    .header(
-                        "Authorization",
-                        "Bearer token-ventas"
-                    )
-            )
-            .andExpect(status().isForbidden())
-            .andExpect(content().contentTypeCompatibleWith(
-                MediaType.APPLICATION_JSON
-            ))
-            .andExpect(jsonPath("$.status").value(403))
-            .andExpect(jsonPath("$.message")
-                .value("Acceso denegado"));
+                mockMvc.perform(
+                                get("/api/usuario/listarTodo")
+                                                .header(
+                                                                "Authorization",
+                                                                "Bearer token-ventas"))
+                                .andExpect(status().isForbidden())
+                                .andExpect(content().contentTypeCompatibleWith(
+                                                MediaType.APPLICATION_JSON))
+                                .andExpect(jsonPath("$.status").value(403))
+                                .andExpect(jsonPath("$.message")
+                                                .value("Acceso denegado"));
 
-        verify(usuarioService, never()).listarTodos();
-    }
+                verify(usuarioService, never()).listarTodos();
+        }
 
-    @Test
-    void debePermitirUsuarioConModuloUsuarios() throws Exception {
+        @Test
+        void debePermitirUsuarioConModuloUsuarios() throws Exception {
 
-        SesionAutenticada sesion = new SesionAutenticada(
-            UUID.randomUUID(),
-            UUID.randomUUID().toString(),
-            List.of(new SimpleGrantedAuthority("USUARIOS"))
-        );
+                SesionAutenticada sesion = new SesionAutenticada(
+                                UUID.randomUUID(),
+                                UUID.randomUUID().toString(),
+                                List.of(new SimpleGrantedAuthority("USUARIOS")));
 
-        when(authService.validarToken("token-usuarios"))
-            .thenReturn(sesion);
+                when(authService.validarToken("token-usuarios"))
+                                .thenReturn(sesion);
 
-        when(usuarioService.listarTodos())
-            .thenReturn(List.of());
+                when(usuarioService.listarTodos())
+                                .thenReturn(List.of());
 
-        mockMvc.perform(
-                get("/api/usuario/listarTodo")
-                    .header(
-                        "Authorization",
-                        "Bearer token-usuarios"
-                    )
-            )
-            .andExpect(status().isOk());
+                mockMvc.perform(
+                                get("/api/usuario/listarTodo")
+                                                .header(
+                                                                "Authorization",
+                                                                "Bearer token-usuarios"))
+                                .andExpect(status().isOk());
 
-        verify(usuarioService).listarTodos();
-    }
+                verify(usuarioService).listarTodos();
+        }
 }
-

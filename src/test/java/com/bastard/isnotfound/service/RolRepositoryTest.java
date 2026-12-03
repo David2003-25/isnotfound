@@ -14,6 +14,7 @@ import com.bastard.isnotfound.model.seguridad.Rol;
 import com.bastard.isnotfound.repository.seguridad.RolRepository;
 
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test-h2")
 @Transactional
 class RolRepositoryTest {
 
@@ -28,14 +29,14 @@ class RolRepositoryTest {
 
         // 1. Creamos el módulo
         Modulo modulo = new Modulo();
-        modulo.setNombre("Usuarios");
-        modulo.setCodigo("USUARIOS");
+        modulo.setNombre("Modulo Prueba");
+        modulo.setCodigo("MOD_TEST");
 
         entityManager.persist(modulo);
 
         // 2. Creamos el rol y asociamos el módulo
         Rol rol = new Rol();
-        rol.setNombre("ADMINISTRADOR");
+        rol.setNombre("ROL_TEST_REPO");
         rol.getModulos().add(modulo);
 
         Rol rolGuardado = rolRepository.save(rol);
@@ -55,7 +56,7 @@ class RolRepositoryTest {
         assertEquals(1, rolRecuperado.getModulos().size());
 
         assertEquals(
-            "USUARIOS",
+            "MOD_TEST",
             rolRecuperado.getModulos()
                 .iterator()
                 .next()

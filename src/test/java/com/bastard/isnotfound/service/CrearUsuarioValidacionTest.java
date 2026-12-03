@@ -103,11 +103,6 @@ class CrearUsuarioValidacionTest {
                         json.replace("\"Clave123\"",
                                 "\"\"")),
 
-                Arguments.of(
-                        "sucursalId",
-                        json.replace(
-                                "\"550e8400-e29b-41d4-a716-446655440000\"",
-                                "null")),
 
                 Arguments.of(
                         "rolId",
@@ -144,10 +139,18 @@ class CrearUsuarioValidacionTest {
                 post("/api/usuario/registrar")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(jsonValido()))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isCreated());
 
         verify(usuarioService)
                 .registrarUsuario(any(CrearUsuarioRequest.class));
+    }
+
+    @Test
+    void debeAceptarSucursalOmitida() throws Exception {
+        mockMvc.perform(post("/api/usuario/registrar").contentType(MediaType.APPLICATION_JSON)
+                .content(jsonValido().replace("\"550e8400-e29b-41d4-a716-446655440000\"", "null")))
+                .andExpect(status().isCreated());
+        verify(usuarioService).registrarUsuario(any(CrearUsuarioRequest.class));
     }
 
     @Test

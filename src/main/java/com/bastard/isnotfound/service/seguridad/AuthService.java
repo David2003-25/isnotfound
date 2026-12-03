@@ -1,8 +1,8 @@
 package com.bastard.isnotfound.service.seguridad;
 
 import com.bastard.isnotfound.repository.seguridad.SesionRepository;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -24,57 +24,118 @@ import com.bastard.isnotfound.model.seguridad.Sesion;
 import com.bastard.isnotfound.model.seguridad.Usuario;
 import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
 
+import com.bastard.isnotfound.service.auditoria.AuditoriaService;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
-@RequiredArgsConstructor
 public class AuthService {
     private final SesionRepository sesionRepository;
     private final PasswordEncoder passwordEncoder;
     private final UsuarioRepository usuarioRepository;
     private final JwtService jwtService;
+    private final AuditoriaService auditoriaService;
 
-    public LoginResponse iniciarSesion(InicioSesionRequest credenciales) {
-        Usuario usuario = usuarioRepository.findByCorreo(credenciales.correo()).orElse(null);
+    public AuthService(SesionRepository sesionRepository, PasswordEncoder passwordEncoder,
+                       UsuarioRepository usuarioRepository, JwtService jwtService) {
+        this(sesionRepository, passwordEncoder, usuarioRepository, jwtService, null);
+    }
 
-        if (!usuario.getEstado()) {
+    @Autowired
+    public AuthService(SesionRepository sesionRepository, PasswordEncoder passwordEncoder,
+                       UsuarioRepository usuarioRepository, JwtService jwtService,
+                       AuditoriaService auditoriaService) {
+        this.sesionRepository = sesionRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.usuarioRepository = usuarioRepository;
+        this.jwtService = jwtService;
+        this.auditoriaService = auditoriaService;
+    }
+
+    @Transactional
+    public LoginResponse iniciarSesion(InicioSesionRequest credenciales, String ip, String userAgent) {
+        String correoNorm = credenciales.correo().trim().toLowerCase();
+        Usuario usuario = usuarioRepository.findByCorreo(correoNorm).orElse(null);
+        if (usuario == null) {
+            if (auditoriaService != null) {
+                auditoriaService.registrarFalloAutenticacion(null, "USUARIOS", "LOGIN_FALLIDO", "Auth", correoNorm,
+                        "Intento de login con correo inexistente desde IP " + ip);
+            }
+            throw new BadCredentialsException("Credenciales incorrectas");
+        }
+
+        if (!Boolean.TRUE.equals(usuario.getEstado()) ||
+                (usuario.getSucursal() != null && !Boolean.TRUE.equals(usuario.getSucursal().getEstado()))) {
+            if (auditoriaService != null) {
+                auditoriaService.registrarFalloAutenticacion(usuario, "USUARIOS", "LOGIN_FALLIDO", "Usuario",
+                        usuario.getId().toString(), "Intento de login con usuario o sucursal inactiva");
+            }
             throw new DisabledException("Credenciales Incorrectas");
         }
         if (!passwordEncoder.matches(
                 credenciales.passwordPlano(),
                 usuario.getPasswordHash())) {
-
+            if (auditoriaService != null) {
+                auditoriaService.registrarFalloAutenticacion(usuario, "USUARIOS", "LOGIN_FALLIDO", "Usuario",
+                        usuario.getId().toString(), "Contraseña incorrecta desde IP " + ip);
+            }
             throw new BadCredentialsException("Credenciales Incorrectas");
         }
         TokenGenerado tokenGenerado = jwtService.generarToken(usuario.getId());
-        // crear metodo para crear la sesion
         Sesion sesion = new Sesion();
         sesion.setUsuario(usuario);
         sesion.setJti(tokenGenerado.jti());
-        sesion.setFechaVencimiento(LocalDateTime.ofInstant(tokenGenerado.fechaExpiracion(), ZoneId.of("America/Lima")));
-        sesion.setIp(credenciales.ip());
-        sesion.setUserAgent(credenciales.agent());
-        sesion.setUltimaActividad(LocalDateTime.now());
+        sesion.setFechaInicio(Instant.now().truncatedTo(ChronoUnit.SECONDS));
+        sesion.setFechaVencimiento(tokenGenerado.fechaExpiracion());
+        sesion.setIp(ip);
+        sesion.setUserAgent(userAgent);
         sesionRepository.save(sesion);
+
+        if (auditoriaService != null) {
+            auditoriaService.registrarEvento(usuario, sesion, "USUARIOS", "LOGIN", "Sesion",
+                    sesion.getId().toString(), "Inicio de sesión exitoso desde IP " + ip);
+        }
+
         return new LoginResponse(
-                        tokenGenerado.tokenAcceso(),
-                        "Bearer",
-                        tokenGenerado.fechaExpiracion(),
-                        new UsuarioTokenResponse(
-                                usuario.getId(),
-                                usuario.getNombre(),
-                                usuario.getApellido(),
-                                new RolResponse(usuario.getRol().getNombre()),
-                                usuario.getRol().getModulos()));
+                tokenGenerado.tokenAcceso(),
+                "Bearer",
+                tokenGenerado.fechaExpiracion(),
+                new UsuarioTokenResponse(
+                        usuario.getId(),
+                        usuario.getNombre(),
+                        usuario.getApellido(),
+                        usuario.getSucursal().getId(),
+                        usuario.getSucursal().getNombre(),
+                        new RolResponse(usuario.getRol().getNombre()),
+                        new java.util.HashSet<>(usuario.getRol().getModulos())));
     }
 
-    // cerrar sesion
+    @Transactional(readOnly = true)
+    public UsuarioTokenResponse obtenerUsuarioActual(UUID usuarioId) {
+        Usuario usuario = usuarioRepository.findById(usuarioId)
+                .orElseThrow(() -> new BadCredentialsException("Usuario no encontrado"));
+        return new UsuarioTokenResponse(
+                usuario.getId(),
+                usuario.getNombre(),
+                usuario.getApellido(),
+                usuario.getSucursal().getId(),
+                usuario.getSucursal().getNombre(),
+                new RolResponse(usuario.getRol().getNombre()),
+                new java.util.HashSet<>(usuario.getRol().getModulos()));
+    }
+
+    @Transactional
     public void cerrarSesion(String jti) {
         Sesion sesion = sesionRepository.findByJti(jti).orElseThrow();
-        sesion.setRevocado(true);
-        sesionRepository.save(sesion);
+        if (!Boolean.TRUE.equals(sesion.getRevocado())) {
+            sesion.setRevocado(true);
+            sesionRepository.save(sesion);
+            if (auditoriaService != null) {
+                auditoriaService.registrarEvento(sesion.getUsuario(), sesion, "USUARIOS", "LOGOUT", "Sesion",
+                        sesion.getId().toString(), "Cierre de sesión");
+            }
+        }
     }
 
     // validad token
@@ -92,11 +153,12 @@ public class AuthService {
         }
         Sesion sesion = sesionRepository.findByJti(payloadToken.getId()).orElseThrow(() -> new BadCredentialsException(
                 "Token invalido"));
-        if (Boolean.TRUE.equals(sesion.getRevocado()) ||
-                !sesion.getUsuario().getId().equals(idUsuario) ||
-                !sesion.getUsuario().getEstado()) {
-            throw new BadCredentialsException(
-                    "Token invalido");
+        if (Boolean.TRUE.equals(sesion.getRevocado())
+                || (sesion.getFechaVencimiento() != null && !sesion.getFechaVencimiento().isAfter(Instant.now()))
+                || !sesion.getUsuario().getId().equals(idUsuario)
+                || !Boolean.TRUE.equals(sesion.getUsuario().getEstado())
+                || (sesion.getUsuario().getSucursal() != null && !Boolean.TRUE.equals(sesion.getUsuario().getSucursal().getEstado()))) {
+            throw new BadCredentialsException("Token invalido");
         }
 
         List<GrantedAuthority> autoridades = sesion.getUsuario()

@@ -26,6 +26,7 @@ import io.jsonwebtoken.Jwts;
 import jakarta.persistence.EntityManager;
 
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test-h2")
 @Transactional
 class AuthServiceIntegracionTest {
 
@@ -78,7 +79,7 @@ class AuthServiceIntegracionTest {
 
         // 3. Guardamos un rol con ese módulo
         Rol rol = new Rol();
-        rol.setNombre("ADMINISTRADOR");
+        rol.setNombre("ROL_AUTH_TEST");
         rol.getModulos().add(modulo);
 
         entityManager.persist(rol);
@@ -105,8 +106,9 @@ class AuthServiceIntegracionTest {
         sesion.setUsuario(usuario);
         sesion.setJti(jti);
         sesion.setRevocado(false);
+        sesion.setFechaInicio(java.time.Instant.now());
         sesion.setFechaVencimiento(
-                LocalDateTime.now().plusHours(1));
+                java.time.Instant.now().plusSeconds(3600));
 
         entityManager.persist(sesion);
 

@@ -8,7 +8,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.io.Serializable;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
@@ -33,12 +33,13 @@ public class Sesion implements Serializable {
     @Column(name = "jti", nullable = false, unique = true, length = 36)
     private String jti;
 
+    @NotNull
     @Column(name = "fecha_inicio", nullable = false)
-    private LocalDateTime fechaInicio = LocalDateTime.now();
+    private Instant fechaInicio;
 
     @NotNull
     @Column(name = "fecha_vencimiento", nullable = false)
-    private LocalDateTime fechaVencimiento;
+    private Instant fechaVencimiento;
 
     @Size(max = 45)
     @Column(name = "ip", length = 45)
@@ -50,8 +51,4 @@ public class Sesion implements Serializable {
 
     @Column(name = "revocado", nullable = false)
     private Boolean revocado = false;
-
-    @Column(name = "ultima_actividad")
-    private LocalDateTime ultimaActividad;
 }
-

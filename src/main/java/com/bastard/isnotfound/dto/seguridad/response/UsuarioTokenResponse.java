@@ -9,6 +9,8 @@ public record UsuarioTokenResponse(
     UUID id,
     String nombre,
     String apellido,
+    UUID sucursalId,
+    String sucursalNombre,
     RolResponse rol,
     Set<Modulo> modulos
 ) {}

@@ -32,8 +32,11 @@ public class Rol {
     private UUID id;
 
     @Size(max = 50)
-    @Column(name = "name", length = 50)
+    @Column(name = "name", length = 50, unique = true)
     private String nombre;
+
+    @Column(name = "es_administrador", nullable = false)
+    private Boolean esAdministrador = false;
 
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable (

@@ -4,7 +4,5 @@ import jakarta.validation.constraints.NotBlank;
 
 public record InicioSesionRequest(
     @NotBlank String correo,
-    @NotBlank String passwordPlano,
-    @NotBlank String ip,
-    @NotBlank String agent
+    @NotBlank String passwordPlano
 ) {}

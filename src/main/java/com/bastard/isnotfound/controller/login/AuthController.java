@@ -1,19 +1,16 @@
 package com.bastard.isnotfound.controller.login;
 
-import org.springframework.web.bind.annotation.RestController;
-
 import com.bastard.isnotfound.dto.seguridad.request.InicioSesionRequest;
 import com.bastard.isnotfound.dto.seguridad.response.LoginResponse;
+import com.bastard.isnotfound.dto.seguridad.response.UsuarioTokenResponse;
+import com.bastard.isnotfound.dto.seguridad.sesion.SesionAutenticada;
 import com.bastard.isnotfound.service.seguridad.AuthService;
-
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -24,15 +21,26 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> iniciarSesion(
-            @Valid @RequestBody InicioSesionRequest credenciales) {
-        LoginResponse respuesta = authService.iniciarSesion(credenciales);
+            @Valid @RequestBody InicioSesionRequest credenciales,
+            HttpServletRequest request) {
+        String ip = request.getRemoteAddr();
+        String userAgent = request.getHeader("User-Agent");
+        if (userAgent == null || userAgent.isBlank()) {
+            userAgent = "Desconocido";
+        }
+        LoginResponse respuesta = authService.iniciarSesion(credenciales, ip, userAgent);
         return ResponseEntity.ok(respuesta);
     }
 
-    @PostMapping("/logout/{jti}")
-    public ResponseEntity<?> postMethodName(@PathVariable String jti) {
-        authService.cerrarSesion(jti);
-        return ResponseEntity.noContent().build();
+    @GetMapping("/me")
+    public ResponseEntity<UsuarioTokenResponse> obtenerUsuarioActual(
+            @AuthenticationPrincipal SesionAutenticada sesion) {
+        return ResponseEntity.ok(authService.obtenerUsuarioActual(sesion.idUsuario()));
     }
 
+    @PostMapping("/logout")
+    public ResponseEntity<?> cerrarSesion(@AuthenticationPrincipal SesionAutenticada sesion) {
+        authService.cerrarSesion(sesion.jti());
+        return ResponseEntity.noContent().build();
+    }
 }
