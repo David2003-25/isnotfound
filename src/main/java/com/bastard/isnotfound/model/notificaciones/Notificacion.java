@@ -23,6 +23,10 @@ public class Notificacion implements Serializable {
     @Column(name = "id")
     private UUID id;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sucursal_id", updatable = false)
+    private com.bastard.isnotfound.model.empresa.Sucursal sucursal;
+
     @NotBlank
     @Size(max = 50)
     @Column(name = "titulo", length = 50, nullable = false)
@@ -33,7 +37,7 @@ public class Notificacion implements Serializable {
     private String descripcion;
 
     @Column(name = "fecha_notificacion", nullable = false)
-    private LocalDateTime fechaNotificacion = LocalDateTime.now();
+    private LocalDateTime fechaNotificacion ;
 
     @NotBlank
     @Size(max = 2)

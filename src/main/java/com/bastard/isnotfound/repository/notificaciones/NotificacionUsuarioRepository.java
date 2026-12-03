@@ -15,6 +15,8 @@ public interface NotificacionUsuarioRepository extends JpaRepository<Notificacio
 
     Optional<NotificacionUsuario> findByNotificacionIdAndUsuarioId(UUID notificacionId, UUID usuarioId);
 
+    Optional<NotificacionUsuario> findByIdAndUsuarioId(UUID id, UUID usuarioId);
+
     boolean existsByNotificacionIdAndUsuarioId(UUID notificacionId, UUID usuarioId);
 }
 
