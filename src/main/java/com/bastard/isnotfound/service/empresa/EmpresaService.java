@@ -54,6 +54,10 @@ public class EmpresaService {
     public EmpresaResponse actualizarEmpresa(ActualizarEmpresaRequest request) {
         Empresa empresa = obtenerUnica();
 
+        if (request.ruc() != null && !request.ruc().equals(empresa.getRuc())) {
+            empresa.setRuc(request.ruc());
+        }
+
         if (request.razonSocial() != null && !request.razonSocial().isBlank()) {
             empresa.setRazonSocial(request.razonSocial().trim());
         }
@@ -134,7 +138,6 @@ public class EmpresaService {
                 empresa.getEmail(),
                 storageService.urlPublica(empresa.getLogo()),
                 empresa.getCreacion(),
-                empresa.getModificacion()
-        );
+                empresa.getModificacion());
     }
 }

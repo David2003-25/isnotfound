@@ -1,4 +1,4 @@
-# Etapa 1: Construcción reproducible con Maven Wrapper y Java 21
+# Etapa 1: Construcción 
 FROM eclipse-temurin:21-jdk-alpine AS build
 WORKDIR /app
 COPY .mvn/ .mvn/
@@ -7,7 +7,7 @@ RUN chmod +x mvnw && ./mvnw -B dependency:go-offline
 COPY src/ src/
 RUN ./mvnw -B clean package -DskipTests
 
-# Etapa 2: Runtime JRE mínimo sin privilegios root
+# Etapa 2: Runtime 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup \
