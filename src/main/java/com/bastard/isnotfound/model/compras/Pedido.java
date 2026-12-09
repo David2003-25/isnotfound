@@ -17,13 +17,9 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(
-    name = "pedidos",
-    schema = "dbo",
-    uniqueConstraints = {
-        @UniqueConstraint(name = "UQ_pedidos_serie_correlativo", columnNames = {"serie_id", "correlativo"})
-    }
-)
+@Table(name = "pedidos", schema = "dbo", uniqueConstraints = {
+        @UniqueConstraint(name = "UQ_pedidos_serie_correlativo", columnNames = { "serie_id", "correlativo" })
+})
 @Getter
 @Setter
 @NoArgsConstructor
@@ -63,7 +59,7 @@ public class Pedido implements Serializable {
 
     @NotNull
     @Column(name = "tasa_impuesto", precision = 5, scale = 2, nullable = false)
-    private BigDecimal tasaImpuesto = new BigDecimal("0.18");
+    private BigDecimal tasaImpuesto = BigDecimal.ZERO;
 
     @NotNull
     @Column(name = "subtotal", precision = 18, scale = 2, nullable = false)

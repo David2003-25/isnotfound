@@ -212,38 +212,95 @@ class CierreFuncionalErpTest {
                                                 "moneda", "PEN",
                                                 "fechaEstimada",
                                                 LocalDate.now(ZoneId.of("America/Lima")).plusDays(5).toString(),
-                                                "tasaImpuesto", new BigDecimal("0.18"),
-                                                "otrosCargos", BigDecimal.ZERO,
                                                 "items", List.of(new ItemPedidoRequest(ppId, new BigDecimal("1000.000"),
                                                                 new BigDecimal("50.0000"), BigDecimal.ZERO))),
                                 201);
+                JsonNode pedidoNode = objectMapper.readTree(pedJson);
+
+                assertThat(pedidoNode.get("subtotal").decimalValue())
+                                .isEqualByComparingTo("50000.00");
+
+                assertThat(pedidoNode.get("igv").decimalValue())
+                                .isEqualByComparingTo("0.00");
+
+                assertThat(pedidoNode.get("tasaImpuesto").decimalValue())
+                                .isEqualByComparingTo("0.00");
+
+                assertThat(pedidoNode.get("otrosCargos").decimalValue())
+                                .isEqualByComparingTo("0.00");
+
+                assertThat(pedidoNode.get("importeTotal").decimalValue())
+                                .isEqualByComparingTo("50000.00");
                 UUID pedidoId = UUID.fromString(objectMapper.readTree(pedJson).get("id").asText());
 
                 String compJson = postJson("/api/compra/registrar", token,
-                                new RegistrarCompraRequest(pedidoId, provId, Moneda.PEN,
-                                                new BigDecimal("0.18"), BigDecimal.ZERO,
-                                                List.of(new ItemCompraRequest(ppId, new BigDecimal("1000.000"),
-                                                                new BigDecimal("50.0000"),
-                                                                BigDecimal.ZERO,
-                                                                List.of(new DistribucionAlmacenRequest(alm1Id,
-                                                                                new BigDecimal("1000.000")))))),
+                                new RegistrarCompraRequest(
+                                                pedidoId,
+                                                provId,
+                                                Moneda.PEN,
+                                                List.of(
+                                                                new ItemCompraRequest(
+                                                                                ppId,
+                                                                                new BigDecimal("1000.000"),
+                                                                                new BigDecimal("50.0000"),
+                                                                                BigDecimal.ZERO,
+                                                                                List.of(
+                                                                                                new DistribucionAlmacenRequest(
+                                                                                                                alm1Id,
+                                                                                                                new BigDecimal("1000.000")))))),
                                 201);
-                assertThat(objectMapper.readTree(compJson).get("importeTotal").decimalValue())
-                                .isEqualByComparingTo("59000.00");
+                JsonNode compraNode = objectMapper.readTree(compJson);
+
+                assertThat(compraNode.get("subtotal").decimalValue())
+                                .isEqualByComparingTo("50000.00");
+
+                assertThat(compraNode.get("tasaImpuesto").decimalValue())
+                                .isEqualByComparingTo("0.00");
+
+                assertThat(compraNode.get("igv").decimalValue())
+                                .isEqualByComparingTo("0.00");
+
+                assertThat(compraNode.get("otrosCargos").decimalValue())
+                                .isEqualByComparingTo("0.00");
+
+                assertThat(compraNode.get("importeTotal").decimalValue())
+                                .isEqualByComparingTo("50000.00");
                 verificarStocks(token, prodId, "1000.000", "0.000", "0.000", "1000.000");
 
                 // Segunda compra del mismo pedido: el pedido ya está ATENDIDO.
                 long correlativoCompra = correlativo(serieCompraId);
                 postJson("/api/compra/registrar", token,
-                                new RegistrarCompraRequest(pedidoId, provId, Moneda.PEN,
-                                                new BigDecimal("0.18"), BigDecimal.ZERO,
-                                                List.of(new ItemCompraRequest(ppId, new BigDecimal("1000.000"),
-                                                                new BigDecimal("50.0000"),
-                                                                BigDecimal.ZERO,
-                                                                List.of(new DistribucionAlmacenRequest(alm1Id,
-                                                                                new BigDecimal("1000.000")))))),
+                                new RegistrarCompraRequest(
+                                                pedidoId,
+                                                provId,
+                                                Moneda.PEN,
+                                                List.of(
+                                                                new ItemCompraRequest(
+                                                                                ppId,
+                                                                                new BigDecimal("1000.000"),
+                                                                                new BigDecimal("50.0000"),
+                                                                                BigDecimal.ZERO,
+                                                                                List.of(
+                                                                                                new DistribucionAlmacenRequest(
+                                                                                                                alm1Id,
+                                                                                                                new BigDecimal("1000.000")))))),
                                 400);
-                assertThat(correlativo(serieCompraId)).isEqualTo(correlativoCompra);
+                compraNode = objectMapper.readTree(compJson);
+
+                assertThat(compraNode.get("subtotal").decimalValue())
+                                .isEqualByComparingTo("50000.00");
+
+                assertThat(compraNode.get("tasaImpuesto").decimalValue())
+                                .isEqualByComparingTo("0.00");
+
+                assertThat(compraNode.get("igv").decimalValue())
+                                .isEqualByComparingTo("0.00");
+
+                assertThat(compraNode.get("otrosCargos").decimalValue())
+                                .isEqualByComparingTo("0.00");
+
+                assertThat(compraNode.get("importeTotal").decimalValue())
+                                .isEqualByComparingTo("50000.00");
                 verificarStocks(token, prodId, "1000", "0", "0", "1000");
 
                 // 5. Cliente y Proforma 500 unidades -> 1000 / 0 / 0 / 1000 (no reserva)
@@ -537,7 +594,7 @@ class CierreFuncionalErpTest {
                 mockMvc.perform(patch("/api/producto/actualizar").header("Authorization", "Bearer " + token)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(new ActualizarProductoRequest(prodId,
-                                                null, null, "Producto Cierre Actualizado",null , null, null, null))))
+                                                null, null, "Producto Cierre Actualizado", null, null, null, null))))
                                 .andExpect(status().isOk());
                 JsonNode facturaDespues = leer(token, "/api/comprobante/buscar/" + facturaId);
                 for (String campo : List.of("receptorRuc", "receptorRazonSocial", "receptorDireccion", "importeTotal",

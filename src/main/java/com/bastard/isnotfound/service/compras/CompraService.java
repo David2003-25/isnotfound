@@ -73,7 +73,6 @@ public class CompraService {
             throw new ReglaNegocioException("El usuario no tiene una sucursal asignada");
         }
         UUID sucursalEmisoraId = usuario.getSucursal().getId();
-        BigDecimal tasa = calculoImportesService.validarTasaImpuesto(request.tasaImpuesto());
 
         Proveedor proveedor = proveedorRepository.findById(request.proveedorId())
                 .orElseThrow(() -> new RecursoNoEncontradoException("Proveedor no encontrado con ID: " + request.proveedorId()));
@@ -128,7 +127,7 @@ public class CompraService {
             }
 
             var imp = calculoImportesService.calcularLinea(
-                    item.cantidad(), item.precioUnitario(), item.descuento(), tasa);
+                    item.cantidad(), item.precioUnitario(), item.descuento(), BigDecimal.ZERO);
 
             Set<UUID> almacenesVistos = new HashSet<>();
             BigDecimal sumaDistribuida = BigDecimal.ZERO;
@@ -216,7 +215,7 @@ public class CompraService {
         Serie serie = serieService.resolverSerie("COMPRA", sucursalEmisoraId);
         Long correlativo = serieService.generarSiguienteCorrelativo(serie.getId(), "COMPRA", sucursalEmisoraId);
 
-        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, request.otrosCargos());
+        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, BigDecimal.ZERO);
 
         Compra compra = new Compra();
         compra.setUsuario(usuario);
@@ -226,7 +225,7 @@ public class CompraService {
         compra.setCorrelativo(correlativo);
         compra.setFechaRegistro(fechaPeruService.ahora());
         compra.setMoneda(request.moneda());
-        compra.setTasaImpuesto(tasa);
+        compra.setTasaImpuesto(BigDecimal.ZERO);
         compra.setSubtotal(doc.subtotal());
         compra.setDescuentos(doc.descuento());
         compra.setIgv(doc.igv());
