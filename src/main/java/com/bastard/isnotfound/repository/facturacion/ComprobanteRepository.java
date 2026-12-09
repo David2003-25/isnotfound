@@ -28,9 +28,6 @@ public interface ComprobanteRepository extends JpaRepository<Comprobante, UUID> 
     @Query("SELECT COALESCE(SUM(c.importeTotal), 0) FROM Comprobante c WHERE c.comprobanteReferencia.id = :facturaId AND c.serie.tipoDocumento = :tipoDocumento")
     BigDecimal sumTotalNotasByFacturaAndTipo(@Param("facturaId") UUID facturaId, @Param("tipoDocumento") String tipoDocumento);
 
-    @Query("SELECT COALESCE(SUM(c.otrosCargos), 0) FROM Comprobante c WHERE c.comprobanteReferencia.id = :facturaId AND c.serie.tipoDocumento = :tipoDocumento")
-    BigDecimal sumOtrosCargosByFacturaAndTipo(@Param("facturaId") UUID facturaId, @Param("tipoDocumento") String tipoDocumento);
-
     java.util.List<Comprobante> findBySerieSucursalId(java.util.UUID sucursalId);
     java.util.Optional<Comprobante> findByIdAndSerieSucursalId(java.util.UUID id, java.util.UUID sucursalId);
 }

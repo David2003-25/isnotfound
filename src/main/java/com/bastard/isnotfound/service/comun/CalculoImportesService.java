@@ -12,11 +12,21 @@ public class CalculoImportesService {
 
     public static final BigDecimal TASA_IGV = new BigDecimal("0.18");
 
-    public record ImporteLinea(
+    public record ImporteNeto(
             BigDecimal bruto,
             BigDecimal descuento,
-            BigDecimal neto,
+            BigDecimal neto
+    ) {}
+
+    public record ImporteLinea(
+            ImporteNeto base,
             BigDecimal igv,
+            BigDecimal total
+    ) {}
+
+    public record ImportesDocumentoNeto(
+            BigDecimal subtotal,
+            BigDecimal descuento,
             BigDecimal total
     ) {}
 
@@ -24,19 +34,8 @@ public class CalculoImportesService {
             BigDecimal subtotal,
             BigDecimal descuento,
             BigDecimal igv,
-            BigDecimal otrosCargos,
             BigDecimal total
     ) {}
-
-    public BigDecimal validarTasaImpuesto(BigDecimal tasa) {
-        if (tasa == null) {
-            throw new ReglaNegocioException("La tasa de impuesto es obligatoria");
-        }
-        if (tasa.compareTo(BigDecimal.ZERO) != 0 && tasa.compareTo(TASA_IGV) != 0) {
-            throw new ReglaNegocioException("La tasa de impuesto permitida es 0 o 0.18");
-        }
-        return tasa;
-    }
 
     public BigDecimal tasaPorAfeccion(String tipoAfeccion) {
         if (tipoAfeccion == null || tipoAfeccion.isBlank()) {
@@ -62,7 +61,7 @@ public class CalculoImportesService {
         return valor;
     }
 
-    public ImporteLinea calcularLinea(BigDecimal cantidad, BigDecimal precioUnitario, BigDecimal descuento, BigDecimal tasa) {
+    public ImporteNeto calcularLineaNeta(BigDecimal cantidad, BigDecimal precioUnitario, BigDecimal descuento) {
         if (cantidad == null || cantidad.compareTo(BigDecimal.ZERO) <= 0) {
             throw new ReglaNegocioException("La cantidad debe ser mayor a cero");
         }
@@ -82,27 +81,30 @@ public class CalculoImportesService {
             throw new ReglaNegocioException("El descuento no puede superar el importe bruto de la línea");
         }
         BigDecimal neto = bruto.subtract(desc).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal igv = neto.multiply(tasa).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal total = neto.add(igv).setScale(2, RoundingMode.HALF_UP);
-
-        return new ImporteLinea(bruto, desc, neto, igv, total);
+        return new ImporteNeto(bruto, desc, neto);
     }
 
-    public ImportesDocumento sumarDocumento(List<ImporteLinea> lineas, BigDecimal otrosCargos) {
+    public ImporteLinea calcularLinea(BigDecimal cantidad, BigDecimal precioUnitario, BigDecimal descuento, BigDecimal tasa) {
+        ImporteNeto base = calcularLineaNeta(cantidad, precioUnitario, descuento);
+        BigDecimal igv = base.neto().multiply(tasa).setScale(2, RoundingMode.HALF_UP);
+        return new ImporteLinea(base, igv, base.neto().add(igv));
+    }
+
+    public ImportesDocumentoNeto sumarDocumentoNeto(List<ImporteNeto> lineas) {
         BigDecimal subtotal = BigDecimal.ZERO;
         BigDecimal descuento = BigDecimal.ZERO;
-        BigDecimal igv = BigDecimal.ZERO;
-        for (ImporteLinea l : lineas) {
-            subtotal = subtotal.add(l.bruto());
-            descuento = descuento.add(l.descuento());
-            igv = igv.add(l.igv());
+        BigDecimal total = BigDecimal.ZERO;
+        for (ImporteNeto linea : lineas) {
+            subtotal = subtotal.add(linea.bruto());
+            descuento = descuento.add(linea.descuento());
+            total = total.add(linea.neto());
         }
-        if (otrosCargos != null && otrosCargos.compareTo(BigDecimal.ZERO) < 0) {
-            throw new ReglaNegocioException("Los otros cargos no pueden ser negativos");
-        }
-        validarEscala(otrosCargos, 2, "otrosCargos");
-        BigDecimal cargos = otrosCargos != null ? otrosCargos.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
-        BigDecimal total = subtotal.subtract(descuento).add(igv).add(cargos).setScale(2, RoundingMode.HALF_UP);
-        return new ImportesDocumento(subtotal, descuento, igv, cargos, total);
+        return new ImportesDocumentoNeto(subtotal, descuento, total.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    public ImportesDocumento sumarDocumento(List<ImporteLinea> lineas) {
+        ImportesDocumentoNeto base = sumarDocumentoNeto(lineas.stream().map(ImporteLinea::base).toList());
+        BigDecimal igv = lineas.stream().map(ImporteLinea::igv).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new ImportesDocumento(base.subtotal(), base.descuento(), igv, base.total().add(igv));
     }
 }

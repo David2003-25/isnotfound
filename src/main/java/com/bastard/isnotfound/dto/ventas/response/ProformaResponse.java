@@ -25,7 +25,6 @@ public record ProformaResponse(
         BigDecimal subtotal,
         BigDecimal descuento,
         BigDecimal igv,
-        BigDecimal otrosCargos,
         BigDecimal importeTotal,
         List<DetalleProformaResponse> detalles
 ) {}

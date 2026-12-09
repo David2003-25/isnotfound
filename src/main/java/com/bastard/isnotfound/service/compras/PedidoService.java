@@ -27,7 +27,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -72,13 +71,12 @@ public class PedidoService {
         pedido.setCorrelativo(correlativo);
         pedido.setFechaRegistro(fechaPeruService.ahora());
         pedido.setMoneda(request.moneda());
-        pedido.setTasaImpuesto(BigDecimal.ZERO);
         pedido.setFechaEstimada(request.fechaEstimada());
         pedido.setEstado(EstadoPedido.REGISTRADO);
 
         Pedido pedidoGuardado = pedidoRepository.save(pedido);
         List<DetallePedido> detallesGuardados = new ArrayList<>();
-        List<CalculoImportesService.ImporteLinea> lineasCalculadas = new ArrayList<>();
+        List<CalculoImportesService.ImporteNeto> lineasCalculadas = new ArrayList<>();
 
         for (ItemPedidoRequest item : request.items()) {
             ProductoProveedor pp = productoProveedorRepository.findById(item.productoProveedorId())
@@ -92,8 +90,7 @@ public class PedidoService {
                 throw new ReglaNegocioException("El producto o su asociación con el proveedor está inactiva");
             }
 
-            var imp = calculoImportesService.calcularLinea(item.cantidad(), item.precioUnitario(), item.descuento(),
-                    BigDecimal.ZERO);
+            var imp = calculoImportesService.calcularLineaNeta(item.cantidad(), item.precioUnitario(), item.descuento());
             lineasCalculadas.add(imp);
 
             DetallePedido detalle = new DetallePedido();
@@ -106,11 +103,9 @@ public class PedidoService {
             detallesGuardados.add(detallePedidoRepository.save(detalle));
         }
 
-        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, BigDecimal.ZERO);
+        var doc = calculoImportesService.sumarDocumentoNeto(lineasCalculadas);
         pedidoGuardado.setSubtotal(doc.subtotal());
         pedidoGuardado.setDescuentos(doc.descuento());
-        pedidoGuardado.setIgv(doc.igv());
-        pedidoGuardado.setOtrosCargos(doc.otrosCargos());
         pedidoGuardado.setImporteTotal(doc.total());
         pedidoGuardado = pedidoRepository.save(pedidoGuardado);
 
@@ -183,11 +178,8 @@ public class PedidoService {
                 p.getFechaEstimada(),
                 p.getEstado(),
                 p.getMoneda(),
-                p.getTasaImpuesto(),
                 p.getSubtotal(),
                 p.getDescuentos(),
-                p.getIgv(),
-                p.getOtrosCargos(),
                 p.getImporteTotal(),
                 convertirListDetallesAResponse(detalles));
     }

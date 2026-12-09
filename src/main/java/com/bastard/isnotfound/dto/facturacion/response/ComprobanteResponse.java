@@ -20,7 +20,6 @@ public record ComprobanteResponse(
     BigDecimal subtotal,
     BigDecimal descuento,
     BigDecimal igv,
-    BigDecimal otrosCargos,
     BigDecimal importeTotal,
     String motivo,
     String observaciones,

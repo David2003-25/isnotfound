@@ -23,11 +23,8 @@ public record PedidoResponse(
         LocalDate fechaEstimada,
         EstadoPedido estado,
         Moneda moneda,
-        BigDecimal tasaImpuesto,
         BigDecimal subtotal,
         BigDecimal descuentos,
-        BigDecimal igv,
-        BigDecimal otrosCargos,
         BigDecimal importeTotal,
         List<DetallePedidoResponse> detalles
 ) {}

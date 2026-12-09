@@ -80,10 +80,6 @@ public class Comprobante implements Serializable {
     private BigDecimal igv = BigDecimal.ZERO;
 
     @NotNull
-    @Column(name = "otros_cargos", precision = 18, scale = 2, nullable = false)
-    private BigDecimal otrosCargos = BigDecimal.ZERO;
-
-    @NotNull
     @Column(name = "importe_total", precision = 18, scale = 2, nullable = false)
     private BigDecimal importeTotal = BigDecimal.ZERO;
 
