@@ -328,8 +328,22 @@ class CierreFuncionalErpTest {
                                                 "otrosCargos", BigDecimal.ZERO,
                                                 "items",
                                                 List.of(new ItemProformaRequest(prodId, new BigDecimal("500.000"),
-                                                                new BigDecimal("100.0000"), BigDecimal.ZERO, "10"))),
+                                                                new BigDecimal("100.0000"), BigDecimal.ZERO))),
                                 201);
+                JsonNode proformaNode = objectMapper.readTree(profJson);
+
+                assertThat(proformaNode.get("subtotal").decimalValue())
+                                .isEqualByComparingTo("50000.00");
+
+                assertThat(proformaNode.get("igv").decimalValue())
+                                .isEqualByComparingTo("9000.00");
+
+                assertThat(proformaNode.get("importeTotal").decimalValue())
+                                .isEqualByComparingTo("59000.00");
+
+                assertThat(proformaNode.get("detalles")
+                                .get(0).get("tipoAfeccion").asText())
+                                .isEqualTo("10");
                 UUID proformaId = UUID.fromString(objectMapper.readTree(profJson).get("id").asText());
                 verificarStocks(token, prodId, "1000.000", "0.000", "0.000", "1000.000");
 
@@ -337,9 +351,11 @@ class CierreFuncionalErpTest {
                 // 620)
                 RegistrarVentaRequest solicitudVenta = new RegistrarVentaRequest(
                                 clienteId, proformaId, Moneda.PEN, FormaPago.CONTADO, BigDecimal.ZERO,
-                                List.of(new ItemVentaRequest(prodId, new BigDecimal("500.000"),
+                                List.of(new ItemVentaRequest(
+                                                prodId,
+                                                new BigDecimal("500.000"),
                                                 new BigDecimal("100.0000"),
-                                                BigDecimal.ZERO, "10")));
+                                                BigDecimal.ZERO)));
                 long correlativoVenta = correlativo(serieVentaId);
                 long correlativoFactura = correlativo(serieFacturaId);
                 long cantidadVentas = ventaRepository.count();
@@ -576,9 +592,11 @@ class CierreFuncionalErpTest {
                         postJson("/api/venta/registrar", token,
                                         new RegistrarVentaRequest(clienteId, null, Moneda.PEN,
                                                         FormaPago.CONTADO, BigDecimal.ZERO,
-                                                        List.of(new ItemVentaRequest(prodId, new BigDecimal(cantidad),
+                                                        List.of(new ItemVentaRequest(
+                                                                        prodId,
+                                                                        new BigDecimal(cantidad),
                                                                         new BigDecimal("100.0000"),
-                                                                        BigDecimal.ZERO, "10"))),
+                                                                        BigDecimal.ZERO))),
                                         201);
                         assertThat(contarAlertas(token)).isEqualTo(alertasAntes + 2);
                 }
