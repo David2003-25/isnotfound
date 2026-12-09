@@ -169,12 +169,17 @@ class AislamientoSucursalesErpTest {
         }
 
         private RegistrarVentaRequest solicitudVenta(Serie venta, Serie factura, String cantidad) {
-                return new RegistrarVentaRequest(cliente.getId(), null, Moneda.PEN, FormaPago.CONTADO, BigDecimal.ZERO,
-                                List.of(new ItemVentaRequest(
-                                                producto.getId(),
-                                                new BigDecimal(cantidad),
-                                                new BigDecimal("10"),
-                                                BigDecimal.ZERO)));
+                return new RegistrarVentaRequest(
+                                cliente.getId(),
+                                null,
+                                Moneda.PEN,
+                                FormaPago.CONTADO,
+                                List.of(
+                                                new ItemVentaRequest(
+                                                                producto.getId(),
+                                                                new BigDecimal(cantidad),
+                                                                new BigDecimal("10"),
+                                                                BigDecimal.ZERO)));
         }
 
         private JsonNode vender(String token, Serie venta, Serie factura, String cantidad) throws Exception {

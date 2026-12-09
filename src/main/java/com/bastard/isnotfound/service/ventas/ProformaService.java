@@ -116,7 +116,7 @@ public class ProformaService {
             detallesGuardados.add(detalleProformaRepository.save(detalle));
         }
 
-        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, request.otrosCargos());
+        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, BigDecimal.ZERO);
         guardada.setSubtotal(doc.subtotal());
         guardada.setDescuento(doc.descuento());
         guardada.setIgv(doc.igv());

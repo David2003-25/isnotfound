@@ -149,14 +149,17 @@ class ReglasNegocioErpTest {
                 String ventaRes = mockMvc.perform(post("/api/venta/registrar")
                                 .header("Authorization", "Bearer " + token)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(new RegistrarVentaRequest(clienteId, profId,
-                                                Moneda.USD, FormaPago.CONTADO,
-                                                BigDecimal.ZERO,
-                                                List.of(new ItemVentaRequest(
-                                                                prodId,
-                                                                new BigDecimal("10.000"),
-                                                                new BigDecimal("30.0000"),
-                                                                new BigDecimal("10.00")))))))
+                                .content(objectMapper.writeValueAsString(new RegistrarVentaRequest(
+                                                clienteId,
+                                                profId,
+                                                Moneda.USD,
+                                                FormaPago.CONTADO,
+                                                List.of(
+                                                                new ItemVentaRequest(
+                                                                                prodId,
+                                                                                new BigDecimal("10.000"),
+                                                                                new BigDecimal("30.0000"),
+                                                                                new BigDecimal("10.00")))))))
                                 .andExpect(status().isCreated())
                                 .andExpect(jsonPath("$.factura.id").isNotEmpty())
                                 .andExpect(jsonPath("$.moneda").value("USD"))
@@ -213,14 +216,17 @@ class ReglasNegocioErpTest {
                 // Escala inválida (4 decimales en cantidad) rechazada
                 mockMvc.perform(post("/api/venta/registrar").header("Authorization", "Bearer " + token)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(new RegistrarVentaRequest(clienteId, null,
-                                                Moneda.PEN, FormaPago.CONTADO,
-                                                BigDecimal.ZERO,
-                                                List.of(new ItemVentaRequest(
-                                                                prodId,
-                                                                new BigDecimal("1.2345"),
-                                                                new BigDecimal("10.00"),
-                                                                BigDecimal.ZERO))))))
+                                .content(objectMapper.writeValueAsString(new RegistrarVentaRequest(
+                                                clienteId,
+                                                null,
+                                                Moneda.PEN,
+                                                FormaPago.CONTADO,
+                                                List.of(
+                                                                new ItemVentaRequest(
+                                                                                prodId,
+                                                                                new BigDecimal("1.2345"),
+                                                                                new BigDecimal("10.00"),
+                                                                                BigDecimal.ZERO))))))
                                 .andExpect(status().isBadRequest());
         }
 

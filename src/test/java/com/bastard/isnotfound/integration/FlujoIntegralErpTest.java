@@ -277,13 +277,17 @@ class FlujoIntegralErpTest {
                 // 6. Venta 500 + Factura -> 1000 / 500 / 0 / 500 (dispara alerta porque 500 <=
                 // 620)
                 String ventaJson = postJson("/api/venta/registrar", token,
-                                new RegistrarVentaRequest(clienteId, proformaId, Moneda.PEN, FormaPago.CONTADO,
-                                                BigDecimal.ZERO,
-                                                List.of(new ItemVentaRequest(
-                                                                prodId,
-                                                                new BigDecimal("500.000"),
-                                                                new BigDecimal("100.0000"),
-                                                                BigDecimal.ZERO))),
+                                new RegistrarVentaRequest(
+                                                clienteId,
+                                                proformaId,
+                                                Moneda.PEN,
+                                                FormaPago.CONTADO,
+                                                List.of(
+                                                                new ItemVentaRequest(
+                                                                                prodId,
+                                                                                new BigDecimal("500.000"),
+                                                                                new BigDecimal("100.0000"),
+                                                                                BigDecimal.ZERO))),
                                 201);
                 JsonNode ventaNode = objectMapper.readTree(ventaJson);
                 UUID ventaId = UUID.fromString(ventaNode.get("id").asText());

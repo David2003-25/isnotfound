@@ -184,13 +184,11 @@ public class VentaService {
             importesLineas.add(linea);
         }
 
-        BigDecimal otrosCargos = request.otrosCargos() != null
-                ? request.otrosCargos()
-                : BigDecimal.ZERO;
-
-        ImportesDocumento totales = calculoImportesService.sumarDocumento(
+        ImportesDocumento totales =
+        calculoImportesService.sumarDocumento(
                 importesLineas,
-                otrosCargos);
+                BigDecimal.ZERO
+        );
 
         // Orden 3: Sucursal emisora
         Sucursal sucursal = sucursalRepository.findByIdForUpdate(sucursalId)
