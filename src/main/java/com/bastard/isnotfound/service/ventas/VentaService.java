@@ -96,7 +96,8 @@ public class VentaService {
         // Orden 1: Documento origen (Proforma si existe)
         Proforma proforma = null;
         if (request.proformaId() != null) {
-            proforma = proformaRepository.findByIdForUpdate(request.proformaId()).filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId()))
+            proforma = proformaRepository.findByIdForUpdate(request.proformaId())
+                    .filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId()))
                     .orElseThrow(() -> new RecursoNoEncontradoException(
                             "Proforma no encontrada con ID: " + request.proformaId()));
             if (proforma.getEstado() != EstadoProforma.VIGENTE) {
@@ -115,34 +116,81 @@ public class VentaService {
             }
         }
 
-        // Agrupar cantidades por producto y validar todas las líneas antes de reservar/mutar
+        // Agrupar cantidades por producto y validar todas las líneas antes de
+        // reservar/mutar
+
         Map<UUID, BigDecimal> cantidadesPorProducto = new TreeMap<>();
-        List<ImporteLinea> importesLineas = new ArrayList<>();
+
         for (ItemVentaRequest item : request.items()) {
-            BigDecimal tasa = calculoImportesService.tasaPorAfeccion(item.tipoAfeccion());
-            ImporteLinea linea = calculoImportesService.calcularLinea(
-                    item.cantidad(), item.precioUnitario(), item.descuento(), tasa);
-            importesLineas.add(linea);
-            cantidadesPorProducto.merge(item.productoId(), item.cantidad(), BigDecimal::add);
+
+            if (item.cantidad() == null
+                    || item.cantidad().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new ReglaNegocioException(
+                        "La cantidad debe ser mayor a cero");
+            }
+
+            cantidadesPorProducto.merge(
+                    item.productoId(),
+                    item.cantidad(),
+                    BigDecimal::add);
         }
-        BigDecimal otrosCargos = request.otrosCargos() != null ? request.otrosCargos() : BigDecimal.ZERO;
-        ImportesDocumento totales = calculoImportesService.sumarDocumento(importesLineas, otrosCargos);
 
         // Orden 2: Productos ordenados por UUID
         Map<UUID, Producto> productosBloqueados = new HashMap<>();
+
         for (var entry : cantidadesPorProducto.entrySet()) {
-            Producto producto = productoRepository.findByIdForUpdate(entry.getKey())
+
+            Producto producto = productoRepository
+                    .findByIdForUpdate(entry.getKey())
                     .orElseThrow(() -> new RecursoNoEncontradoException(
                             "Producto no encontrado con ID: " + entry.getKey()));
+
             if (!Boolean.TRUE.equals(producto.getEstado())) {
-                throw new ReglaNegocioException("El producto está inactivo: " + producto.getNombre());
+                throw new ReglaNegocioException(
+                        "El producto está inactivo: " + producto.getNombre());
             }
+
             BigDecimal disponible = inventarioService.calcularStockDisponibleSucursal(producto);
+
             if (disponible.compareTo(entry.getValue()) < 0) {
-                throw new ReglaNegocioException("Stock disponible insuficiente para el producto: " + producto.getNombre());
+                throw new ReglaNegocioException(
+                        "Stock disponible insuficiente para el producto: "
+                                + producto.getNombre());
             }
+
             productosBloqueados.put(producto.getId(), producto);
         }
+
+        // Calcular importes utilizando la afectación tributaria del producto
+        List<ImporteLinea> importesLineas = new ArrayList<>();
+
+        for (ItemVentaRequest item : request.items()) {
+
+            Producto producto = productosBloqueados.get(item.productoId());
+
+            String tipoAfeccion = producto
+                    .getTipoAfectacionIgv()
+                    .getCodigoSunat();
+
+            BigDecimal tasa = calculoImportesService
+                    .tasaPorAfeccion(tipoAfeccion);
+
+            ImporteLinea linea = calculoImportesService.calcularLinea(
+                    item.cantidad(),
+                    item.precioUnitario(),
+                    item.descuento(),
+                    tasa);
+
+            importesLineas.add(linea);
+        }
+
+        BigDecimal otrosCargos = request.otrosCargos() != null
+                ? request.otrosCargos()
+                : BigDecimal.ZERO;
+
+        ImportesDocumento totales = calculoImportesService.sumarDocumento(
+                importesLineas,
+                otrosCargos);
 
         // Orden 3: Sucursal emisora
         Sucursal sucursal = sucursalRepository.findByIdForUpdate(sucursalId)
@@ -161,7 +209,8 @@ public class VentaService {
         Long correlativo = serieService.generarSiguienteCorrelativo(
                 candVenta.getId(), TipoDocumento.VENTA.name(), sucursalId);
 
-        // Orden 5: Reservar stock agrupado, guardar venta, detalles y emitir factura obligatoria
+        // Orden 5: Reservar stock agrupado, guardar venta, detalles y emitir factura
+        // obligatoria
         for (var entry : cantidadesPorProducto.entrySet()) {
             inventarioService.reservarVenta(productosBloqueados.get(entry.getKey()), entry.getValue());
         }
@@ -199,7 +248,7 @@ public class VentaService {
             detalle.setCantidad(item.cantidad());
             detalle.setPrecioUnitario(item.precioUnitario());
             detalle.setDescuento(linea.descuento());
-            detalle.setTipoAfeccion(item.tipoAfeccion().trim());
+            detalle.setTipoAfeccion(producto.getTipoAfectacionIgv().getCodigoSunat());
             detalle.setIgv(linea.igv());
             detalle.setTotal(linea.total());
             detallesGuardados.add(detalleVentaRepository.save(detalle));
@@ -249,14 +298,16 @@ public class VentaService {
         } catch (NumberFormatException ex) {
             throw new ReglaNegocioException("Correlativo inválido en número de venta: " + numero);
         }
-        Venta venta = ventaRepository.findBySerieYCorrelativo(serie, correlativo).filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId()))
+        Venta venta = ventaRepository.findBySerieYCorrelativo(serie, correlativo)
+                .filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId()))
                 .orElseThrow(() -> new RecursoNoEncontradoException("Venta no encontrada: " + numero));
         return mapearVentaResponse(venta, null);
     }
 
     @Transactional(readOnly = true)
     public List<VentaResponse> listarPorCliente(UUID clienteId) {
-        List<Venta> ventas = ventaRepository.findByClienteId(clienteId).stream().filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList();
+        List<Venta> ventas = ventaRepository.findByClienteId(clienteId).stream()
+                .filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList();
         Map<UUID, Map<UUID, SaldoDetalleVenta>> saldosBatch = saldoVentaService.consultarSaldos(
                 ventas.stream().map(Venta::getId).toList());
         return ventas.stream()
@@ -279,7 +330,8 @@ public class VentaService {
 
     @Transactional(readOnly = true)
     public List<DetalleVentaResponse> listarDetalles(UUID ventaId) {
-        ventaRepository.findByIdAndSerieSucursalId(ventaId, usuarioActualService.obtenerSucursalId()).orElseThrow(() -> new RecursoNoEncontradoException("Documento no encontrado"));
+        ventaRepository.findByIdAndSerieSucursalId(ventaId, usuarioActualService.obtenerSucursalId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Documento no encontrado"));
         if (!ventaRepository.existsById(ventaId)) {
             throw new RecursoNoEncontradoException("Venta no encontrada con ID: " + ventaId);
         }
@@ -316,7 +368,8 @@ public class VentaService {
     }
 
     private VentaLogisticaResponse mapearLogisticaResponse(Venta v, Map<UUID, SaldoDetalleVenta> saldosPre) {
-        Map<UUID, SaldoDetalleVenta> saldos = saldosPre != null ? saldosPre : saldoVentaService.consultarSaldos(v.getId());
+        Map<UUID, SaldoDetalleVenta> saldos = saldosPre != null ? saldosPre
+                : saldoVentaService.consultarSaldos(v.getId());
         EstadoDespacho estado = saldoVentaService.calcularEstado(saldos.values());
         List<DetalleVentaLogisticaResponse> detalles = detalleVentaRepository.findByVentaId(v.getId()).stream()
                 .map(d -> {
@@ -332,8 +385,7 @@ public class VentaService {
                             s.cancelado(),
                             s.pendiente(),
                             s.devuelto(),
-                            s.devolvible()
-                    );
+                            s.devolvible());
                 })
                 .toList();
 
@@ -347,12 +399,12 @@ public class VentaService {
                 v.getCliente().getUbigeo(),
                 v.getFechaVenta(),
                 estado,
-                detalles
-        );
+                detalles);
     }
 
     private VentaResponse mapearVentaResponse(Venta v, Map<UUID, SaldoDetalleVenta> saldosPre) {
-        Map<UUID, SaldoDetalleVenta> saldos = saldosPre != null ? saldosPre : saldoVentaService.consultarSaldos(v.getId());
+        Map<UUID, SaldoDetalleVenta> saldos = saldosPre != null ? saldosPre
+                : saldoVentaService.consultarSaldos(v.getId());
         EstadoDespacho estado = saldoVentaService.calcularEstado(saldos.values());
         BigDecimal importeVigente = saldoVentaService.calcularImporteVigente(v.getId(), v.getImporteTotal());
 
@@ -373,8 +425,7 @@ public class VentaService {
                     tipo,
                     c.getFechaEmision(),
                     c.getImporteTotal(),
-                    "EMITIDO"
-            );
+                    "EMITIDO");
             if ("FACTURA".equalsIgnoreCase(tipo)) {
                 factura = resumen;
             } else if ("NOTA_CREDITO".equalsIgnoreCase(tipo)) {
@@ -392,8 +443,7 @@ public class VentaService {
                         g.getSerie().getTipoDocumento(),
                         g.getFechaEmision(),
                         null,
-                        "EMITIDA"
-                ))
+                        "EMITIDA"))
                 .toList();
 
         List<DocumentoResumenResponse> devoluciones = devolucionRepository
@@ -404,8 +454,7 @@ public class VentaService {
                         d.getSerie().getTipoDocumento(),
                         d.getFechaRegistro(),
                         null,
-                        "REGISTRADA"
-                ))
+                        "REGISTRADA"))
                 .toList();
 
         return new VentaResponse(
@@ -434,8 +483,7 @@ public class VentaService {
                 guias,
                 notasCredito,
                 notasDebito,
-                devoluciones
-        );
+                devoluciones);
     }
 
     private DetalleVentaResponse mapearDetalleResponse(DetalleVenta d, SaldoDetalleVenta s) {
@@ -456,8 +504,7 @@ public class VentaService {
                 d.getDescuento(),
                 d.getTipoAfeccion(),
                 d.getIgv(),
-                d.getTotal()
-        );
+                d.getTotal());
     }
 
     private String formatearNumero(Serie serie, Long correlativo) {

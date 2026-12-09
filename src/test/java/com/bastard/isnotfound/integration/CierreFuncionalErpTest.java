@@ -351,9 +351,11 @@ class CierreFuncionalErpTest {
                 // 620)
                 RegistrarVentaRequest solicitudVenta = new RegistrarVentaRequest(
                                 clienteId, proformaId, Moneda.PEN, FormaPago.CONTADO, BigDecimal.ZERO,
-                                List.of(new ItemVentaRequest(prodId, new BigDecimal("500.000"),
+                                List.of(new ItemVentaRequest(
+                                                prodId,
+                                                new BigDecimal("500.000"),
                                                 new BigDecimal("100.0000"),
-                                                BigDecimal.ZERO, "10")));
+                                                BigDecimal.ZERO)));
                 long correlativoVenta = correlativo(serieVentaId);
                 long correlativoFactura = correlativo(serieFacturaId);
                 long cantidadVentas = ventaRepository.count();
@@ -590,9 +592,11 @@ class CierreFuncionalErpTest {
                         postJson("/api/venta/registrar", token,
                                         new RegistrarVentaRequest(clienteId, null, Moneda.PEN,
                                                         FormaPago.CONTADO, BigDecimal.ZERO,
-                                                        List.of(new ItemVentaRequest(prodId, new BigDecimal(cantidad),
+                                                        List.of(new ItemVentaRequest(
+                                                                        prodId,
+                                                                        new BigDecimal(cantidad),
                                                                         new BigDecimal("100.0000"),
-                                                                        BigDecimal.ZERO, "10"))),
+                                                                        BigDecimal.ZERO))),
                                         201);
                         assertThat(contarAlertas(token)).isEqualTo(alertasAntes + 2);
                 }

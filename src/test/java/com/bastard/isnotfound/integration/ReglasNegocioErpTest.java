@@ -152,9 +152,11 @@ class ReglasNegocioErpTest {
                                 .content(objectMapper.writeValueAsString(new RegistrarVentaRequest(clienteId, profId,
                                                 Moneda.USD, FormaPago.CONTADO,
                                                 BigDecimal.ZERO,
-                                                List.of(new ItemVentaRequest(prodId, new BigDecimal("10.000"),
+                                                List.of(new ItemVentaRequest(
+                                                                prodId,
+                                                                new BigDecimal("10.000"),
                                                                 new BigDecimal("30.0000"),
-                                                                new BigDecimal("10.00"), "10"))))))
+                                                                new BigDecimal("10.00")))))))
                                 .andExpect(status().isCreated())
                                 .andExpect(jsonPath("$.factura.id").isNotEmpty())
                                 .andExpect(jsonPath("$.moneda").value("USD"))
@@ -214,9 +216,11 @@ class ReglasNegocioErpTest {
                                 .content(objectMapper.writeValueAsString(new RegistrarVentaRequest(clienteId, null,
                                                 Moneda.PEN, FormaPago.CONTADO,
                                                 BigDecimal.ZERO,
-                                                List.of(new ItemVentaRequest(prodId, new BigDecimal("1.2345"),
+                                                List.of(new ItemVentaRequest(
+                                                                prodId,
+                                                                new BigDecimal("1.2345"),
                                                                 new BigDecimal("10.00"),
-                                                                BigDecimal.ZERO, "10"))))))
+                                                                BigDecimal.ZERO))))))
                                 .andExpect(status().isBadRequest());
         }
 

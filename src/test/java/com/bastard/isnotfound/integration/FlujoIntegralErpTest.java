@@ -279,8 +279,11 @@ class FlujoIntegralErpTest {
                 String ventaJson = postJson("/api/venta/registrar", token,
                                 new RegistrarVentaRequest(clienteId, proformaId, Moneda.PEN, FormaPago.CONTADO,
                                                 BigDecimal.ZERO,
-                                                List.of(new ItemVentaRequest(prodId, new BigDecimal("500.000"),
-                                                                new BigDecimal("100.0000"), BigDecimal.ZERO, "10"))),
+                                                List.of(new ItemVentaRequest(
+                                                                prodId,
+                                                                new BigDecimal("500.000"),
+                                                                new BigDecimal("100.0000"),
+                                                                BigDecimal.ZERO))),
                                 201);
                 JsonNode ventaNode = objectMapper.readTree(ventaJson);
                 UUID ventaId = UUID.fromString(ventaNode.get("id").asText());
