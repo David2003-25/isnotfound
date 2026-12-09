@@ -61,13 +61,15 @@ public class ProformaService {
         }
 
         Cliente cliente = clienteRepository.findById(request.clienteId())
-                .orElseThrow(() -> new RecursoNoEncontradoException("Cliente no encontrado con ID: " + request.clienteId()));
+                .orElseThrow(
+                        () -> new RecursoNoEncontradoException("Cliente no encontrado con ID: " + request.clienteId()));
         if (!Boolean.TRUE.equals(cliente.getEstado())) {
             throw new ReglaNegocioException("El cliente seleccionado está inactivo");
         }
 
         Serie serie = serieService.resolverSerie("PROFORMA", usuario.getSucursal().getId());
-        Long correlativo = serieService.generarSiguienteCorrelativo(serie.getId(), "PROFORMA", usuario.getSucursal().getId());
+        Long correlativo = serieService.generarSiguienteCorrelativo(serie.getId(), "PROFORMA",
+                usuario.getSucursal().getId());
 
         Proforma proforma = new Proforma();
         proforma.setCliente(cliente);
@@ -86,13 +88,20 @@ public class ProformaService {
 
         for (ItemProformaRequest item : request.items()) {
             Producto producto = productoRepository.findById(item.productoId())
-                    .orElseThrow(() -> new RecursoNoEncontradoException("Producto no encontrado con ID: " + item.productoId()));
+                    .orElseThrow(() -> new RecursoNoEncontradoException(
+                            "Producto no encontrado con ID: " + item.productoId()));
             if (!Boolean.TRUE.equals(producto.getEstado())) {
                 throw new ReglaNegocioException("El producto " + producto.getNombre() + " está inactivo");
             }
 
-            BigDecimal tasa = calculoImportesService.tasaPorAfeccion(item.tipoAfeccion());
-            var imp = calculoImportesService.calcularLinea(item.cantidad(), item.precioUnitario(), item.descuento(), tasa);
+            String tipoAfeccion = producto
+                    .getTipoAfectacionIgv()
+                    .getCodigoSunat();
+
+            BigDecimal tasa = calculoImportesService
+                    .tasaPorAfeccion(tipoAfeccion);
+            var imp = calculoImportesService.calcularLinea(item.cantidad(), item.precioUnitario(), item.descuento(),
+                    tasa);
             lineasCalculadas.add(imp);
 
             DetalleProforma detalle = new DetalleProforma();
@@ -101,7 +110,7 @@ public class ProformaService {
             detalle.setCantidad(item.cantidad());
             detalle.setPrecioUnitario(item.precioUnitario());
             detalle.setDescuento(imp.descuento());
-            detalle.setTipoAfeccion(item.tipoAfeccion().trim().toUpperCase());
+            detalle.setTipoAfeccion(tipoAfeccion);
             detalle.setIgv(imp.igv());
             detalle.setTotal(imp.total());
             detallesGuardados.add(detalleProformaRepository.save(detalle));
@@ -123,12 +132,14 @@ public class ProformaService {
 
     @Transactional
     public void cancelarProforma(UUID proformaId) {
-        Proforma proforma = proformaRepository.findByIdForUpdate(proformaId).filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId()))
+        Proforma proforma = proformaRepository.findByIdForUpdate(proformaId)
+                .filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId()))
                 .orElseThrow(() -> new RecursoNoEncontradoException("Proforma no encontrada con ID: " + proformaId));
 
         String efectivo = estadoEfectivo(proforma, fechaPeruService.hoy());
         if (!"VIGENTE".equals(efectivo)) {
-            throw new ReglaNegocioException("Solo se puede cancelar una proforma en estado VIGENTE (estado actual: " + efectivo + ")");
+            throw new ReglaNegocioException(
+                    "Solo se puede cancelar una proforma en estado VIGENTE (estado actual: " + efectivo + ")");
         }
         proforma.setEstado(EstadoProforma.CANCELADA);
         proformaRepository.save(proforma);
@@ -148,7 +159,8 @@ public class ProformaService {
 
     @Transactional(readOnly = true)
     public List<ProformaResponse> listarTodas() {
-        return convertirListProformasAResponse(proformaRepository.findBySerieSucursalId(usuarioActualService.obtenerSucursalId()));
+        return convertirListProformasAResponse(
+                proformaRepository.findBySerieSucursalId(usuarioActualService.obtenerSucursalId()));
     }
 
     @Transactional(readOnly = true)
@@ -160,7 +172,8 @@ public class ProformaService {
 
     @Transactional(readOnly = true)
     public List<ProformaResponse> listarPorCliente(UUID clienteId) {
-        return convertirListProformasAResponse(proformaRepository.findByClienteId(clienteId).stream().filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList());
+        return convertirListProformasAResponse(proformaRepository.findByClienteId(clienteId).stream()
+                .filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList());
     }
 
     @Transactional(readOnly = true)
@@ -175,7 +188,8 @@ public class ProformaService {
 
     @Transactional(readOnly = true)
     public List<DetalleProformaResponse> listarDetalles(UUID proformaId) {
-        proformaRepository.findByIdAndSerieSucursalId(proformaId, usuarioActualService.obtenerSucursalId()).orElseThrow(() -> new RecursoNoEncontradoException("Documento no encontrado"));
+        proformaRepository.findByIdAndSerieSucursalId(proformaId, usuarioActualService.obtenerSucursalId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Documento no encontrado"));
         return convertirListDetallesAResponse(detalleProformaRepository.findByProformaId(proformaId));
     }
 
@@ -202,8 +216,7 @@ public class ProformaService {
                 p.getIgv(),
                 p.getOtrosCargos(),
                 p.getImporteTotal(),
-                convertirListDetallesAResponse(detalles)
-        );
+                convertirListDetallesAResponse(detalles));
     }
 
     public List<ProformaResponse> convertirListProformasAResponse(List<Proforma> proformas) {
@@ -224,8 +237,7 @@ public class ProformaService {
                 d.getDescuento(),
                 d.getTipoAfeccion(),
                 d.getIgv(),
-                d.getTotal()
-        );
+                d.getTotal());
     }
 
     public List<DetalleProformaResponse> convertirListDetallesAResponse(List<DetalleProforma> detalles) {
