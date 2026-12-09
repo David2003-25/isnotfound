@@ -1,10 +1,14 @@
 package com.bastard.isnotfound.integration;
 
 import com.bastard.isnotfound.repository.empresa.SucursalRepository;
+import com.bastard.isnotfound.repository.empresa.SerieRepository;
+import com.bastard.isnotfound.repository.facturacion.ComprobanteRepository;
 import com.bastard.isnotfound.repository.ventas.VentaRepository;
 import com.bastard.isnotfound.repository.ventas.ProformaRepository;
 import com.bastard.isnotfound.model.enums.EstadoProforma;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.lowagie.text.pdf.PdfReader;
+import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +34,8 @@ class AfectacionTributariaErpTest {
     @Autowired private SucursalRepository sucursales;
     @Autowired private VentaRepository ventas;
     @Autowired private ProformaRepository proformas;
+    @Autowired private SerieRepository series;
+    @Autowired private ComprobanteRepository comprobantes;
     @Value("${inicial.admin.correo}") private String correo;
     @Value("${inicial.admin.password}") private String password;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -76,8 +82,19 @@ class AfectacionTributariaErpTest {
         Map<String,Object> solicitudVenta = Map.of("clienteId", cliente, "proformaId", proformaId,
                 "moneda", "PEN", "formaPago", "CONTADO", "items", items);
         cambiarAfectacion(token, ids.get(0), "EXONERADO");
+        long facturasAntes = comprobantes.count();
+        long correlativoVenta = correlativo(sucursal, "VENTA");
+        long correlativoFactura = correlativo(sucursal, "FACTURA");
         enviar(token, "/api/venta/registrar", solicitudVenta, 400);
         assertThat(ventas.existsByProformaId(UUID.fromString(proformaId))).isFalse();
+        assertThat(comprobantes.count()).isEqualTo(facturasAntes);
+        assertThat(correlativo(sucursal, "VENTA")).isEqualTo(correlativoVenta);
+        assertThat(correlativo(sucursal, "FACTURA")).isEqualTo(correlativoFactura);
+        for (String id : ids) {
+            JsonNode producto = consultar(token, "/api/producto/buscar/" + id);
+            assertThat(producto.path("stockReservado").isNumber()).isTrue();
+            assertThat(producto.path("stockReservado").decimalValue()).isEqualByComparingTo("0");
+        }
         assertThat(proformas.findById(UUID.fromString(proformaId)).orElseThrow().getEstado()).isEqualTo(EstadoProforma.VIGENTE);
         cambiarAfectacion(token, ids.get(0), "GRAVADO");
         JsonNode venta = enviar(token, "/api/venta/registrar", solicitudVenta, 201);
@@ -110,9 +127,108 @@ class AfectacionTributariaErpTest {
         JsonNode facturaFinal = consultar(token, "/api/comprobante/buscar/" + facturaId);
         verificarImportes(facturaFinal, "importeTotal");
         assertThat(facturaFinal.get("detalles")).isEqualTo(factura.get("detalles"));
+
+        verificarPdfFactura(token, facturaId);
+        verificarDevolucionConRedondeo(token, cliente, almacen, ids, items);
+
+    }
+
+    private void verificarPdfFactura(String token, String facturaId) throws Exception {
+        byte[] pdf = mvc.perform(get("/api/comprobante/" + facturaId + "/pdf")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andReturn().getResponse().getContentAsByteArray();
+
+        PdfReader reader = new PdfReader(pdf);
+        try {
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            StringBuilder texto = new StringBuilder();
+            for (int pagina = 1; pagina <= reader.getNumberOfPages(); pagina++) {
+                texto.append(extractor.getTextFromPage(pagina)).append(' ');
+            }
+            String contenido = texto.toString().replaceAll("\\s+", " ");
+            assertThat(contenido).contains("DOCUMENTO SIMULADO - SIN VALIDEZ TRIBUTARIA");
+            assertThat(contenido).containsPattern("Operaciones gravadas:\\s*100(?:\\.0+)?(?=\\s|$)");
+            assertThat(contenido).containsPattern("Operaciones exoneradas:\\s*100(?:\\.0+)?(?=\\s|$)");
+            assertThat(contenido).containsPattern("Operaciones inafectas:\\s*100(?:\\.0+)?(?=\\s|$)");
+            assertThat(contenido).containsPattern("IGV:\\s*18(?:\\.0+)?(?=\\s|$)");
+            assertThat(contenido).containsPattern("Importe Total:\\s*PEN\\s+318(?:\\.0+)?(?=\\s|$)");
+            assertThat(contenido).doesNotContainIgnoringCase("Otros cargos");
+        } finally {
+            reader.close();
+        }
+    }
+
+    private void verificarDevolucionConRedondeo(
+            String token, String cliente, String almacen, List<String> ids,
+            List<Map<String, Object>> items) throws Exception {
+        // Venta independiente: las notas monetarias anteriores no afectan sus saldos.
+        cambiarAfectacion(token, ids.get(0), "GRAVADO");
+        JsonNode venta = enviar(token, "/api/venta/registrar", Map.of(
+                "clienteId", cliente, "moneda", "PEN", "formaPago", "CONTADO",
+                "items", items), 201);
+        verificarImportes(venta, "importeTotalOriginal");
+        String ventaId = venta.path("id").asText();
+        String facturaId = venta.path("factura").path("id").asText();
+        JsonNode factura = consultar(token, "/api/comprobante/buscar/" + facturaId);
+        verificarImportes(factura, "importeTotal");
+        cambiarAfectacion(token, ids.get(0), "EXONERADO");
+
+        List<Map<String, Object>> lineasLogistica = new ArrayList<>();
+        for (JsonNode detalle : venta.path("detalles")) {
+            lineasLogistica.add(Map.of("detalleVentaId", detalle.path("id").asText(),
+                    "cantidad", BigDecimal.ONE));
+        }
+        assertThat(lineasLogistica).hasSize(3);
+        enviar(token, "/api/gre/registrar", Map.ofEntries(
+                Map.entry("ventaId", ventaId), Map.entry("almacenOrigenId", almacen),
+                Map.entry("modalidadTransporte", "PRIVADO"), Map.entry("placaVehiculo", "ABC-123"),
+                Map.entry("conductorDni", "12345678"), Map.entry("conductorNombre", "Chofer Uno"),
+                Map.entry("conductorLicencia", "Q12345678"), Map.entry("ubigeoLlegada", "150101"),
+                Map.entry("direccionLlegada", "Av. Cliente 456"), Map.entry("observaciones", "Prueba tributaria"),
+                Map.entry("detalles", lineasLogistica)), 201);
+        JsonNode devolucion = enviar(token, "/api/devolucion/registrar", Map.of(
+                "ventaId", ventaId, "almacenId", almacen, "motivo", "Producto con falla",
+                "observaciones", "Prueba de redondeo", "detalles", lineasLogistica), 201);
+        String devolucionId = devolucion.path("id").asText();
+
+        String[] cantidades = {"0.333", "0.333", "0.334"};
+        String[] bases = {"33.30", "33.30", "33.40"};
+        String[] impuestos = {"5.99", "5.99", "6.02"};
+        String[] totales = {"105.89", "105.89", "106.22"};
+        BigDecimal totalAcumulado = BigDecimal.ZERO;
+        BigDecimal igvAcumulado = BigDecimal.ZERO;
+        for (int i = 0; i < cantidades.length; i++) {
+            List<Map<String, Object>> ajustes = new ArrayList<>();
+            for (JsonNode detalle : factura.path("detalles")) {
+                ajustes.add(Map.of("detalleFacturaId", detalle.path("id").asText(),
+                        "cantidad", new BigDecimal(cantidades[i])));
+            }
+            JsonNode nota = enviar(token, "/api/comprobante/notaCredito", Map.of(
+                    "facturaId", facturaId, "motivo", "DEVOLUCION", "devolucionId", devolucionId,
+                    "detalles", ajustes), 201);
+            verificarNota(nota, bases[i], impuestos[i], totales[i]);
+            for (JsonNode detalle : nota.path("detalles")) {
+                assertThat(detalle.path("cantidad").decimalValue()).isEqualByComparingTo(cantidades[i]);
+            }
+            totalAcumulado = totalAcumulado.add(nota.path("importeTotal").decimalValue());
+            igvAcumulado = igvAcumulado.add(nota.path("igv").decimalValue());
+        }
+        assertThat(totalAcumulado).isEqualByComparingTo("318.00");
+        assertThat(igvAcumulado).isEqualByComparingTo("18.00");
+        // No puede acreditarse una cantidad ya acreditada en su totalidad.
+        enviar(token, "/api/comprobante/notaCredito", Map.of(
+                "facturaId", facturaId, "motivo", "DEVOLUCION", "devolucionId", devolucionId,
+                "detalles", List.of(Map.of("detalleFacturaId", factura.path("detalles").get(0).path("id").asText(),
+                        "cantidad", new BigDecimal("0.001")))), 400);
+        JsonNode historica = consultar(token, "/api/comprobante/buscar/" + facturaId);
+        verificarImportes(historica, "importeTotal");
+        assertThat(historica.path("detalles")).isEqualTo(factura.path("detalles"));
     }
 
     private void verificarNota(JsonNode nota, String baseLinea, String igvGravado, String total) {
+        assertThat(nota.has("otrosCargos")).isFalse();
         BigDecimal base = new BigDecimal(baseLinea);
         BigDecimal impuesto = new BigDecimal(igvGravado);
         assertThat(nota.path("subtotal").decimalValue()).isEqualByComparingTo(base.multiply(BigDecimal.valueOf(3)));
@@ -131,11 +247,15 @@ class AfectacionTributariaErpTest {
         assertThat(codigos).containsExactlyInAnyOrder("10", "20", "30");
     }
 
+    private long correlativo(UUID sucursal, String tipo) {
+        return series.findBySucursalIdAndTipoDocumentoAndEstadoTrue(sucursal, tipo).getFirst().getUltimoCorrelativo();
+    }
+
     private void verificarImportes(JsonNode documento, String campoTotal) {
         assertThat(documento.path("subtotal").decimalValue()).isEqualByComparingTo("300.00");
         assertThat(documento.path("igv").decimalValue()).isEqualByComparingTo("18.00");
         assertThat(documento.path(campoTotal).decimalValue()).isEqualByComparingTo("318.00");
-        assertThat(documento.path("otrosCargos").decimalValue()).isEqualByComparingTo("0.00");
+        assertThat(documento.has("otrosCargos")).isFalse();
         Map<String, java.math.BigDecimal> impuestos = new HashMap<>();
         for (JsonNode detalle : documento.path("detalles")) {
             impuestos.put(detalle.path("tipoAfeccion").asText(), detalle.path("igv").decimalValue());

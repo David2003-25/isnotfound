@@ -97,7 +97,6 @@ public class ComprobanteService {
         factura.setSubtotal(venta.getSubtotal());
         factura.setDescuento(venta.getDescuento());
         factura.setIgv(venta.getIgv());
-        factura.setOtrosCargos(venta.getOtrosCargos());
         factura.setImporteTotal(venta.getImporteTotal());
 
         factura.setEmisorRuc(empresa.getRuc());
@@ -151,14 +150,8 @@ public class ComprobanteService {
             throw new ReglaNegocioException("Motivo de nota no válido: " + request.motivo());
         }
 
-        if ("NOTA_CREDITO".equals(tipoEsperado)) {
-            if (motivoEnum == MotivoNota.CARGOS_ADICIONALES) {
-                throw new ReglaNegocioException("El motivo CARGOS_ADICIONALES solo aplica para Nota de Débito");
-            }
-        } else {
-            if (motivoEnum != MotivoNota.CORRECCION_PRECIO && motivoEnum != MotivoNota.CARGOS_ADICIONALES) {
-                throw new ReglaNegocioException("Motivo no válido para Nota de Débito: " + motivoEnum);
-            }
+        if ("NOTA_DEBITO".equals(tipoEsperado) && motivoEnum != MotivoNota.CORRECCION_PRECIO) {
+            throw new ReglaNegocioException("Motivo no válido para Nota de Débito: " + motivoEnum);
         }
 
         // Validar ausencia de duplicados de detalleFacturaId y compatibilidad de entrada antes de bloquear/escribir
@@ -174,7 +167,7 @@ public class ComprobanteService {
             }
         }
 
-        if (motivoEnum == MotivoNota.ANULACION_OPERACION || motivoEnum == MotivoNota.CARGOS_ADICIONALES) {
+        if (motivoEnum == MotivoNota.ANULACION_OPERACION) {
             if (request.detalles() != null && !request.detalles().isEmpty()) {
                 throw new ReglaNegocioException("El motivo " + motivoEnum + " no admite detalles manuales");
             }
@@ -187,11 +180,6 @@ public class ComprobanteService {
         if (motivoEnum != MotivoNota.DEVOLUCION && request.devolucionId() != null) {
             throw new ReglaNegocioException("Solo el motivo DEVOLUCION admite devolucionId");
         }
-        if (motivoEnum != MotivoNota.CARGOS_ADICIONALES && request.otrosCargos() != null
-                && request.otrosCargos().compareTo(BigDecimal.ZERO) > 0) {
-            throw new ReglaNegocioException("Solo CARGOS_ADICIONALES admite otrosCargos positivos en la solicitud");
-        }
-        calculoImportesService.validarEscala(request.otrosCargos(), 2, "otrosCargos");
 
         // Lectura inicial sin bloqueo para respetar orden global: Venta -> Factura -> Devolución -> Productos -> Sucursal -> Serie
         Comprobante refInicial = comprobanteRepository.findByIdAndSerieSucursalId(request.facturaId(), usuarioActualService.obtenerSucursalId())
@@ -233,7 +221,6 @@ public class ComprobanteService {
         BigDecimal subtotal = BigDecimal.ZERO;
         BigDecimal descuentoTotal = BigDecimal.ZERO;
         BigDecimal igvTotal = BigDecimal.ZERO;
-        BigDecimal otrosCargos = BigDecimal.ZERO;
         BigDecimal total = BigDecimal.ZERO;
 
         if (motivoEnum == MotivoNota.ANULACION_OPERACION) {
@@ -244,13 +231,6 @@ public class ComprobanteService {
             boolean hayPendiente = saldos.values().stream().anyMatch(s -> s.pendiente().compareTo(BigDecimal.ZERO) > 0);
             if (!hayPendiente || importeVigenteActual.compareTo(BigDecimal.ZERO) <= 0) {
                 throw new ReglaNegocioException("La factura no tiene saldo pendiente para anular");
-            }
-
-            BigDecimal ndCargos = comprobanteRepository.sumOtrosCargosByFacturaAndTipo(factura.getId(), "NOTA_DEBITO");
-            BigDecimal ncCargos = comprobanteRepository.sumOtrosCargosByFacturaAndTipo(factura.getId(), "NOTA_CREDITO");
-            otrosCargos = factura.getOtrosCargos().add(ndCargos).subtract(ncCargos).setScale(2, RoundingMode.HALF_UP);
-            if (otrosCargos.compareTo(BigDecimal.ZERO) < 0) {
-                throw new ReglaNegocioException("Saldo de cargos inconsistente para anulación total");
             }
 
             for (DetalleComprobante df : detallesFactura) {
@@ -267,16 +247,9 @@ public class ComprobanteService {
                     reservasALiberarPorProducto.merge(s.productoId(), s.pendiente(), BigDecimal::add);
                 }
             }
-            total = total.add(otrosCargos);
             if (total.compareTo(importeVigenteActual) != 0) {
                 throw new ReglaNegocioException("La anulación total no concilia con el saldo económico vigente (" + importeVigenteActual + ") debido a notas monetarias previas");
             }
-        } else if (motivoEnum == MotivoNota.CARGOS_ADICIONALES) {
-            if (request.otrosCargos() == null || request.otrosCargos().compareTo(BigDecimal.ZERO) <= 0) {
-                throw new ReglaNegocioException("CARGOS_ADICIONALES requiere otrosCargos mayor a cero");
-            }
-            otrosCargos = request.otrosCargos().setScale(2, RoundingMode.HALF_UP);
-            total = otrosCargos;
         } else {
             for (var detReq : request.detalles()) {
                 DetalleComprobante df = mapaDetallesFactura.get(detReq.detalleFacturaId());
@@ -404,7 +377,6 @@ public class ComprobanteService {
         nota.setSubtotal(subtotal.setScale(2, RoundingMode.HALF_UP));
         nota.setDescuento(descuentoTotal.setScale(2, RoundingMode.HALF_UP));
         nota.setIgv(igvTotal.setScale(2, RoundingMode.HALF_UP));
-        nota.setOtrosCargos(otrosCargos.setScale(2, RoundingMode.HALF_UP));
         nota.setImporteTotal(total.setScale(2, RoundingMode.HALF_UP));
         nota.setEmisorRuc(factura.getEmisorRuc());
         nota.setEmisorRazonSocial(factura.getEmisorRazonSocial());
@@ -539,7 +511,6 @@ public class ComprobanteService {
                 c.getSubtotal(),
                 c.getDescuento(),
                 c.getIgv(),
-                c.getOtrosCargos(),
                 c.getImporteTotal(),
                 c.getMotivo(),
                 c.getObservaciones(),

@@ -64,24 +64,12 @@ public class Compra implements Serializable {
     private Moneda moneda = Moneda.PEN;
 
     @NotNull
-    @Column(name = "tasa_impuesto", precision = 5, scale = 2, nullable = false)
-    private BigDecimal tasaImpuesto = new BigDecimal("0.18");
-
-    @NotNull
     @Column(name = "subtotal", precision = 18, scale = 2, nullable = false)
     private BigDecimal subtotal = BigDecimal.ZERO;
 
     @NotNull
-    @Column(name = "otros_cargos", precision = 18, scale = 2, nullable = false)
-    private BigDecimal otrosCargos = BigDecimal.ZERO;
-
-    @NotNull
     @Column(name = "descuentos", precision = 18, scale = 2, nullable = false)
     private BigDecimal descuentos = BigDecimal.ZERO;
-
-    @NotNull
-    @Column(name = "igv", precision = 18, scale = 2, nullable = false)
-    private BigDecimal igv = BigDecimal.ZERO;
 
     @NotNull
     @Column(name = "importe_total", precision = 18, scale = 2, nullable = false)

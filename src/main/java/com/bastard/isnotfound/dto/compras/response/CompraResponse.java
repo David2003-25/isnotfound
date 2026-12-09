@@ -20,11 +20,8 @@ public record CompraResponse(
         String numeroCompleto,
         LocalDateTime fechaRegistro,
         Moneda moneda,
-        BigDecimal tasaImpuesto,
         BigDecimal subtotal,
         BigDecimal descuentos,
-        BigDecimal igv,
-        BigDecimal otrosCargos,
         BigDecimal importeTotal,
         List<DetalleCompraResponse> detalles,
         List<DistribucionProductoResponse> distribucionesPorProducto

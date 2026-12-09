@@ -77,16 +77,41 @@ class AbastecimientoErpTest {
         String pedidoId = pedido.path("id").asText();
         Map<String, Object> lineaCompra = new HashMap<>(linea);
         lineaCompra.put("distribuciones", List.of(Map.of("almacenId", almacen, "cantidad", 10)));
+        JsonNode pedidosAntes = consultar(token, "/api/pedido/listarPorProveedor/" + proveedor);
+        JsonNode comprasAntes = consultar(token, "/api/compra/listarPorProveedor/" + proveedor);
+        for (Map<String, Integer> importeInvalido : List.of(Map.of("cantidad", 0), Map.of("precioUnitario", -1),
+                Map.of("descuento", -1), Map.of("descuento", 501))) {
+            Map<String, Object> pedidoInvalido = new HashMap<>(linea);
+            pedidoInvalido.putAll(importeInvalido);
+            enviar(token, "/api/pedido/registrar", Map.of("proveedorId", proveedor, "moneda", "PEN",
+                    "items", List.of(pedidoInvalido)), 400);
+            Map<String, Object> compraInvalida = new HashMap<>(lineaCompra);
+            compraInvalida.putAll(importeInvalido);
+            enviar(token, "/api/compra/registrar", Map.of("pedidoId", pedidoId, "proveedorId", proveedor,
+                    "moneda", "PEN", "items", List.of(compraInvalida)), 400);
+        }
+        assertThat(consultar(token, "/api/pedido/listarPorProveedor/" + proveedor)).isEqualTo(pedidosAntes);
+        assertThat(consultar(token, "/api/compra/listarPorProveedor/" + proveedor)).isEqualTo(comprasAntes);
+        verificarStock(token, producto, "0");
+
         Map<String, Object> solicitud = Map.of("pedidoId", pedidoId, "proveedorId", proveedor,
                 "moneda", "PEN", "items", List.of(lineaCompra));
         JsonNode compra = enviar(token, "/api/compra/registrar", solicitud, 201);
         verificarImportes(compra);
         assertThat(compra.path("pedidoId").asText()).isEqualTo(pedidoId);
+        JsonNode stockAlmacen = buscar(token, "/api/inventario/stock/almacen/" + almacen, "productoId", producto);
+        verificarMonto(stockAlmacen, "stockFisico", "10");
         verificarStock(token, producto, "10");
         assertThat(consultar(token, "/api/pedido/buscar/" + pedidoId).path("estado").asText())
                 .isEqualTo("ATENDIDO");
         enviar(token, "/api/compra/registrar", solicitud, 400);
         verificarStock(token, producto, "10");
+
+        JsonNode compraDirecta = enviar(token, "/api/compra/registrar", Map.of("proveedorId", proveedor,
+                "moneda", "PEN", "items", List.of(lineaCompra)), 201);
+        verificarImportes(compraDirecta);
+        assertThat(compraDirecta.hasNonNull("pedidoId")).isFalse();
+        verificarStock(token, producto, "20");
     }
 
     private String iniciarSesion() throws Exception {
@@ -115,13 +140,18 @@ class AbastecimientoErpTest {
     private void verificarImportes(JsonNode documento) {
         verificarMonto(documento, "subtotal", "500.00");
         verificarMonto(documento, "descuentos", "25.00");
-        verificarMonto(documento, "tasaImpuesto", "0.00");
-        verificarMonto(documento, "igv", "0.00");
-        verificarMonto(documento, "otrosCargos", "0.00");
+        verificarAusenciaDeCamposTributarios(documento);
         verificarMonto(documento, "importeTotal", "475.00");
         assertThat(documento.path("detalles").size()).isEqualTo(1);
         verificarMonto(documento.path("detalles").get(0), "total", "475.00");
         verificarMonto(documento.path("detalles").get(0), "descuento", "25.00");
+        verificarAusenciaDeCamposTributarios(documento.path("detalles").get(0));
+    }
+
+    private void verificarAusenciaDeCamposTributarios(JsonNode nodo) {
+        assertThat(nodo.has("tasaImpuesto")).isFalse();
+        assertThat(nodo.has("igv")).isFalse();
+        assertThat(nodo.has("otrosCargos")).isFalse();
     }
 
     private void verificarStock(String token, String producto, String esperado) throws Exception {

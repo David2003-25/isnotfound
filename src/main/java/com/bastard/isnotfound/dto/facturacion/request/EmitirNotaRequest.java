@@ -15,7 +15,6 @@ public record EmitirNotaRequest(
     @NotBlank String motivo,
     String observaciones,
     UUID devolucionId,
-    @DecimalMin("0.0") BigDecimal otrosCargos,
     @Valid List<DetalleNotaRequest> detalles
 ) {
     public record DetalleNotaRequest(

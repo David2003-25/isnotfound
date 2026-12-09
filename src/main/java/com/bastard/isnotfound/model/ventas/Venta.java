@@ -78,10 +78,6 @@ public class Venta implements Serializable {
     private BigDecimal descuento = BigDecimal.ZERO;
 
     @NotNull
-    @Column(name = "otros_cargos", precision = 18, scale = 2, nullable = false)
-    private BigDecimal otrosCargos = BigDecimal.ZERO;
-
-    @NotNull
     @Column(name = "igv", precision = 18, scale = 2, nullable = false)
     private BigDecimal igv = BigDecimal.ZERO;
 

@@ -184,14 +184,11 @@ class FlujoIntegralErpTest {
                 assertThat(pedidoNode.get("subtotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
 
-                assertThat(pedidoNode.get("igv").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(pedidoNode.has("igv")).isFalse();
 
-                assertThat(pedidoNode.get("tasaImpuesto").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(pedidoNode.has("tasaImpuesto")).isFalse();
 
-                assertThat(pedidoNode.get("otrosCargos").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(pedidoNode.has("otrosCargos")).isFalse();
 
                 assertThat(pedidoNode.get("importeTotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
@@ -218,14 +215,11 @@ class FlujoIntegralErpTest {
                 assertThat(compraNode.get("subtotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
 
-                assertThat(compraNode.get("tasaImpuesto").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(compraNode.has("tasaImpuesto")).isFalse();
 
-                assertThat(compraNode.get("igv").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(compraNode.has("igv")).isFalse();
 
-                assertThat(compraNode.get("otrosCargos").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(compraNode.has("otrosCargos")).isFalse();
 
                 assertThat(compraNode.get("importeTotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
@@ -252,7 +246,6 @@ class FlujoIntegralErpTest {
                                                 "moneda", "PEN",
                                                 "fechaVencimiento", LocalDate.now().plusDays(7).toString(),
                                                 "observaciones", "Cotización §11.1",
-                                                "otrosCargos", BigDecimal.ZERO,
                                                 "items",
                                                 List.of(new ItemProformaRequest(prodId, new BigDecimal("500.000"),
                                                                 new BigDecimal("100.0000"), BigDecimal.ZERO))),
@@ -331,7 +324,6 @@ class FlujoIntegralErpTest {
                 postJson("/api/comprobante/notaCredito", token,
                                 new EmitirNotaRequest(facturaId, "CANCELACION_PARCIAL", "Cancelación 100 unidades",
                                                 null,
-                                                BigDecimal.ZERO,
                                                 List.of(new EmitirNotaRequest.DetalleNotaRequest(detalleFacturaId,
                                                                 new BigDecimal("100.000"), null, "Cancelación"))),
                                 201);

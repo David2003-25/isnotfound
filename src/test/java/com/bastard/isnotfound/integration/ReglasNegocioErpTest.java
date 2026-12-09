@@ -137,7 +137,6 @@ class ReglasNegocioErpTest {
                                                 "clienteId", clienteId,
                                                 "moneda", "PEN",
                                                 "fechaVencimiento", LocalDate.now().plusDays(3).toString(),
-                                                "otrosCargos", BigDecimal.ZERO,
                                                 "items",
                                                 List.of(Map.of("productoId", prodId, "cantidad",
                                                                 new BigDecimal("10.000"),
@@ -177,7 +176,6 @@ class ReglasNegocioErpTest {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(new EmitirNotaRequest(
                                                 facturaId, "CANCELACION_PARCIAL", "Duplicado", null,
-                                                BigDecimal.ZERO,
                                                 List.of(
                                                                 new EmitirNotaRequest.DetalleNotaRequest(detFactId,
                                                                                 new BigDecimal("2.000"), null, "L1"),
@@ -193,7 +191,6 @@ class ReglasNegocioErpTest {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(new EmitirNotaRequest(
                                                 facturaId, "CANCELACION_PARCIAL", "Parte 1", null,
-                                                BigDecimal.ZERO,
                                                 List.of(new EmitirNotaRequest.DetalleNotaRequest(detFactId,
                                                                 new BigDecimal("3.000"), null, "P1"))))))
                                 .andExpect(status().isCreated());
@@ -201,7 +198,6 @@ class ReglasNegocioErpTest {
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(new EmitirNotaRequest(
                                                 facturaId, "CANCELACION_PARCIAL", "Parte 2", null,
-                                                BigDecimal.ZERO,
                                                 List.of(new EmitirNotaRequest.DetalleNotaRequest(detFactId,
                                                                 new BigDecimal("7.000"), null, "P2"))))))
                                 .andExpect(status().isCreated());

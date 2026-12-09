@@ -109,18 +109,17 @@ public class ProformaService {
             detalle.setProducto(producto);
             detalle.setCantidad(item.cantidad());
             detalle.setPrecioUnitario(item.precioUnitario());
-            detalle.setDescuento(imp.descuento());
+            detalle.setDescuento(imp.base().descuento());
             detalle.setTipoAfeccion(tipoAfeccion);
             detalle.setIgv(imp.igv());
             detalle.setTotal(imp.total());
             detallesGuardados.add(detalleProformaRepository.save(detalle));
         }
 
-        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, BigDecimal.ZERO);
+        var doc = calculoImportesService.sumarDocumento(lineasCalculadas);
         guardada.setSubtotal(doc.subtotal());
         guardada.setDescuento(doc.descuento());
         guardada.setIgv(doc.igv());
-        guardada.setOtrosCargos(doc.otrosCargos());
         guardada.setImporteTotal(doc.total());
         guardada = proformaRepository.save(guardada);
 
@@ -214,7 +213,6 @@ public class ProformaService {
                 p.getSubtotal(),
                 p.getDescuento(),
                 p.getIgv(),
-                p.getOtrosCargos(),
                 p.getImporteTotal(),
                 convertirListDetallesAResponse(detalles));
     }

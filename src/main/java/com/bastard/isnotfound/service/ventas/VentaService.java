@@ -156,8 +156,7 @@ public class VentaService {
             importesLineas.add(calculoImportesService.calcularLinea(
                     item.cantidad(), item.precioUnitario(), item.descuento(), tasa));
         }
-        ImportesDocumento totales = calculoImportesService.sumarDocumento(
-                importesLineas, BigDecimal.ZERO);
+        ImportesDocumento totales = calculoImportesService.sumarDocumento(importesLineas);
 
         // Orden 3: Sucursal emisora
         Sucursal sucursal = sucursalRepository.findByIdForUpdate(sucursalId)
@@ -197,7 +196,6 @@ public class VentaService {
         venta.setFormaPago(request.formaPago());
         venta.setSubtotal(totales.subtotal());
         venta.setDescuento(totales.descuento());
-        venta.setOtrosCargos(totales.otrosCargos());
         venta.setIgv(totales.igv());
         venta.setImporteTotal(totales.total());
         Venta ventaGuardada = ventaRepository.save(venta);
@@ -213,7 +211,7 @@ public class VentaService {
             detalle.setProducto(producto);
             detalle.setCantidad(item.cantidad());
             detalle.setPrecioUnitario(item.precioUnitario());
-            detalle.setDescuento(linea.descuento());
+            detalle.setDescuento(linea.base().descuento());
             detalle.setTipoAfeccion(producto.getTipoAfectacionIgv().getCodigoSunat());
             detalle.setIgv(linea.igv());
             detalle.setTotal(linea.total());
@@ -473,7 +471,6 @@ public class VentaService {
                 v.getSubtotal(),
                 v.getDescuento(),
                 v.getIgv(),
-                v.getOtrosCargos(),
                 v.getImporteTotal(),
                 importeVigente,
                 detalles,

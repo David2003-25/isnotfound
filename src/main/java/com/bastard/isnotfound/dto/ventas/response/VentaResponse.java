@@ -27,7 +27,6 @@ public record VentaResponse(
         BigDecimal subtotal,
         BigDecimal descuento,
         BigDecimal igv,
-        BigDecimal otrosCargos,
         BigDecimal importeTotalOriginal,
         BigDecimal importeVigente,
         List<DetalleVentaResponse> detalles,

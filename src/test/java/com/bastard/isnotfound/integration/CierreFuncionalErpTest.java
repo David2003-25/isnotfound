@@ -220,14 +220,11 @@ class CierreFuncionalErpTest {
                 assertThat(pedidoNode.get("subtotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
 
-                assertThat(pedidoNode.get("igv").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(pedidoNode.has("igv")).isFalse();
 
-                assertThat(pedidoNode.get("tasaImpuesto").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(pedidoNode.has("tasaImpuesto")).isFalse();
 
-                assertThat(pedidoNode.get("otrosCargos").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(pedidoNode.has("otrosCargos")).isFalse();
 
                 assertThat(pedidoNode.get("importeTotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
@@ -254,14 +251,11 @@ class CierreFuncionalErpTest {
                 assertThat(compraNode.get("subtotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
 
-                assertThat(compraNode.get("tasaImpuesto").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(compraNode.has("tasaImpuesto")).isFalse();
 
-                assertThat(compraNode.get("igv").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(compraNode.has("igv")).isFalse();
 
-                assertThat(compraNode.get("otrosCargos").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(compraNode.has("otrosCargos")).isFalse();
 
                 assertThat(compraNode.get("importeTotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
@@ -290,14 +284,11 @@ class CierreFuncionalErpTest {
                 assertThat(compraNode.get("subtotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
 
-                assertThat(compraNode.get("tasaImpuesto").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(compraNode.has("tasaImpuesto")).isFalse();
 
-                assertThat(compraNode.get("igv").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(compraNode.has("igv")).isFalse();
 
-                assertThat(compraNode.get("otrosCargos").decimalValue())
-                                .isEqualByComparingTo("0.00");
+                assertThat(compraNode.has("otrosCargos")).isFalse();
 
                 assertThat(compraNode.get("importeTotal").decimalValue())
                                 .isEqualByComparingTo("50000.00");
@@ -458,7 +449,6 @@ class CierreFuncionalErpTest {
                 postJson("/api/comprobante/notaCredito", token,
                                 new EmitirNotaRequest(facturaId, "CANCELACION_PARCIAL", "Cancelación 100 unidades",
                                                 null,
-                                                BigDecimal.ZERO,
                                                 List.of(new EmitirNotaRequest.DetalleNotaRequest(detalleFacturaId,
                                                                 new BigDecimal("100.000"),
                                                                 null, "Cancelación"))),
@@ -469,13 +459,11 @@ class CierreFuncionalErpTest {
                 long correlativoNc = correlativo(serieNcId);
                 postJson("/api/comprobante/notaCredito", token,
                                 new EmitirNotaRequest(facturaId, "CANCELACION_PARCIAL", "Exceso", null,
-                                                BigDecimal.ZERO,
                                                 List.of(new EmitirNotaRequest.DetalleNotaRequest(detalleFacturaId,
                                                                 new BigDecimal("101.000"), null, "Exceso"))),
                                 400);
                 postJson("/api/comprobante/notaCredito", token,
                                 new EmitirNotaRequest(facturaId, "DESCUENTO", "Exceso monetario", null,
-                                                BigDecimal.ZERO,
                                                 List.of(new EmitirNotaRequest.DetalleNotaRequest(detalleFacturaId,
                                                                 null, new BigDecimal("100000.00"), "Exceso"))),
                                 400);
@@ -483,13 +471,34 @@ class CierreFuncionalErpTest {
                 verificarStocks(token, prodId, "700", "100", "0", "600");
                 assertThat(contarAlertas(token)).isEqualTo(alertasAntes + 1);
 
-                // Nota de débito monetaria: aumenta el importe, no el inventario.
                 UUID serieNdId = serieIdPorTipo(sucursalId, "NOTA_DEBITO");
+                long correlativoNd = correlativo(serieNdId);
+                String rutaComprobantes = "/api/comprobante/listarPorVenta/" + ventaId;
+                String comprobantesAntes = mockMvc.perform(get(rutaComprobantes)
+                                .header("Authorization", "Bearer " + token))
+                                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                postJson("/api/comprobante/notaDebito", token,
+                                Map.of("facturaId", facturaId, "motivo", "CARGOS_ADICIONALES",
+                                                "otrosCargos", new BigDecimal("10.00")),
+                                400);
+                String comprobantesDespues = mockMvc.perform(get(rutaComprobantes)
+                                .header("Authorization", "Bearer " + token))
+                                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                assertThat(objectMapper.readTree(comprobantesDespues))
+                                .isEqualTo(objectMapper.readTree(comprobantesAntes));
+                assertThat(correlativo(serieNdId)).isEqualTo(correlativoNd);
+                verificarStocks(token, prodId, "700", "100", "0", "600");
+
+                // La corrección de precio incrementa el importe sin afectar el inventario.
                 JsonNode nd = objectMapper.readTree(postJson("/api/comprobante/notaDebito", token,
-                                new EmitirNotaRequest(facturaId, "CARGOS_ADICIONALES", "Cargo de prueba", null,
-                                                new BigDecimal("10.00"), List.of()),
+                                new EmitirNotaRequest(facturaId, "CORRECCION_PRECIO", "Ajuste de precio", null,
+                                                List.of(new EmitirNotaRequest.DetalleNotaRequest(detalleFacturaId,
+                                                                null, new BigDecimal("10.00"), "Ajuste"))),
                                 201));
-                assertThat(nd.get("importeTotal").decimalValue()).isEqualByComparingTo("10.00");
+                assertThat(nd.get("subtotal").decimalValue()).isEqualByComparingTo("10.00");
+                assertThat(nd.get("igv").decimalValue()).isEqualByComparingTo("1.80");
+                assertThat(nd.get("importeTotal").decimalValue()).isEqualByComparingTo("11.80");
+                assertThat(nd.has("otrosCargos")).isFalse();
                 verificarStocks(token, prodId, "700", "100", "0", "600");
 
                 // Exceso de devolución (se han despachado 300).
@@ -519,13 +528,11 @@ class CierreFuncionalErpTest {
                 // exceder lo recibido.
                 postJson("/api/comprobante/notaCredito", token,
                                 new EmitirNotaRequest(facturaId, "DEVOLUCION", "Crédito devolución", devId,
-                                                BigDecimal.ZERO,
                                                 List.of(new EmitirNotaRequest.DetalleNotaRequest(detalleFacturaId,
                                                                 new BigDecimal("30.000"), null, "Devolución"))),
                                 201);
                 postJson("/api/comprobante/notaCredito", token,
                                 new EmitirNotaRequest(facturaId, "DEVOLUCION", "Exceso acumulado", devId,
-                                                BigDecimal.ZERO,
                                                 List.of(new EmitirNotaRequest.DetalleNotaRequest(detalleFacturaId,
                                                                 new BigDecimal("21.000"), null, "Exceso"))),
                                 400);

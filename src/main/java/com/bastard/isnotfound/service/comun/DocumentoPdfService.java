@@ -222,10 +222,6 @@ public class DocumentoPdfService {
                     fontBody));
 
             doc.add(new Paragraph(
-                    "Otros Cargos: " + c.otrosCargos(),
-                    fontBody));
-
-            doc.add(new Paragraph(
                     "Importe Total: " + moneda + " " + c.importeTotal(),
                     fontSub));
 

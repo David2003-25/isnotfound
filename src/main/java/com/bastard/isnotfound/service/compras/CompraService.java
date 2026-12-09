@@ -100,12 +100,12 @@ public class CompraService {
                 UUID productoId,
                 BigDecimal cantidad,
                 BigDecimal precioUnitario,
-                CalculoImportesService.ImporteLinea importes,
+                CalculoImportesService.ImporteNeto importes,
                 List<DistribucionAlmacenRequest> distribuciones
         ) {}
 
         List<LineaCompraPreparada> lineasPreparadas = new ArrayList<>();
-        List<CalculoImportesService.ImporteLinea> lineasCalculadas = new ArrayList<>();
+        List<CalculoImportesService.ImporteNeto> lineasCalculadas = new ArrayList<>();
         Set<UUID> productoIds = new TreeSet<>();
         Set<UUID> almacenIds = new TreeSet<>();
 
@@ -126,8 +126,8 @@ public class CompraService {
                         "Debe especificar la distribución por almacén para: " + pp.getProducto().getNombre());
             }
 
-            var imp = calculoImportesService.calcularLinea(
-                    item.cantidad(), item.precioUnitario(), item.descuento(), BigDecimal.ZERO);
+            var imp = calculoImportesService.calcularLineaNeta(
+                    item.cantidad(), item.precioUnitario(), item.descuento());
 
             Set<UUID> almacenesVistos = new HashSet<>();
             BigDecimal sumaDistribuida = BigDecimal.ZERO;
@@ -215,7 +215,7 @@ public class CompraService {
         Serie serie = serieService.resolverSerie("COMPRA", sucursalEmisoraId);
         Long correlativo = serieService.generarSiguienteCorrelativo(serie.getId(), "COMPRA", sucursalEmisoraId);
 
-        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, BigDecimal.ZERO);
+        var doc = calculoImportesService.sumarDocumentoNeto(lineasCalculadas);
 
         Compra compra = new Compra();
         compra.setUsuario(usuario);
@@ -225,11 +225,8 @@ public class CompraService {
         compra.setCorrelativo(correlativo);
         compra.setFechaRegistro(fechaPeruService.ahora());
         compra.setMoneda(request.moneda());
-        compra.setTasaImpuesto(BigDecimal.ZERO);
         compra.setSubtotal(doc.subtotal());
         compra.setDescuentos(doc.descuento());
-        compra.setIgv(doc.igv());
-        compra.setOtrosCargos(doc.otrosCargos());
         compra.setImporteTotal(doc.total());
 
         Compra compraGuardada = compraRepository.save(compra);
@@ -321,11 +318,8 @@ public class CompraService {
                 numCompleto,
                 c.getFechaRegistro(),
                 c.getMoneda(),
-                c.getTasaImpuesto(),
                 c.getSubtotal(),
                 c.getDescuentos(),
-                c.getIgv(),
-                c.getOtrosCargos(),
                 c.getImporteTotal(),
                 convertirListDetallesAResponse(detalles),
                 new ArrayList<>(agrupado.values())
