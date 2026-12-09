@@ -53,16 +53,17 @@ public class PedidoService {
         }
 
         Usuario usuario = usuarioActualService.obtenerUsuario();
-        BigDecimal tasa = calculoImportesService.validarTasaImpuesto(request.tasaImpuesto());
 
         Proveedor proveedor = proveedorRepository.findById(request.proveedorId())
-                .orElseThrow(() -> new RecursoNoEncontradoException("Proveedor no encontrado con ID: " + request.proveedorId()));
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "Proveedor no encontrado con ID: " + request.proveedorId()));
         if (!Boolean.TRUE.equals(proveedor.getEstado())) {
             throw new ReglaNegocioException("El proveedor seleccionado está inactivo");
         }
 
         Serie serie = serieService.resolverSerie("PEDIDO", usuario.getSucursal().getId());
-        Long correlativo = serieService.generarSiguienteCorrelativo(serie.getId(), "PEDIDO", usuario.getSucursal().getId());
+        Long correlativo = serieService.generarSiguienteCorrelativo(serie.getId(), "PEDIDO",
+                usuario.getSucursal().getId());
 
         Pedido pedido = new Pedido();
         pedido.setUsuario(usuario);
@@ -71,7 +72,7 @@ public class PedidoService {
         pedido.setCorrelativo(correlativo);
         pedido.setFechaRegistro(fechaPeruService.ahora());
         pedido.setMoneda(request.moneda());
-        pedido.setTasaImpuesto(tasa);
+        pedido.setTasaImpuesto(BigDecimal.ZERO);
         pedido.setFechaEstimada(request.fechaEstimada());
         pedido.setEstado(EstadoPedido.REGISTRADO);
 
@@ -81,15 +82,18 @@ public class PedidoService {
 
         for (ItemPedidoRequest item : request.items()) {
             ProductoProveedor pp = productoProveedorRepository.findById(item.productoProveedorId())
-                    .orElseThrow(() -> new RecursoNoEncontradoException("Asociación Producto-Proveedor no encontrada: " + item.productoProveedorId()));
+                    .orElseThrow(() -> new RecursoNoEncontradoException(
+                            "Asociación Producto-Proveedor no encontrada: " + item.productoProveedorId()));
             if (!pp.getProveedor().getId().equals(proveedor.getId())) {
-                throw new ReglaNegocioException("La asociación Producto-Proveedor no corresponde al proveedor del pedido");
+                throw new ReglaNegocioException(
+                        "La asociación Producto-Proveedor no corresponde al proveedor del pedido");
             }
             if (!Boolean.TRUE.equals(pp.getEstado()) || !Boolean.TRUE.equals(pp.getProducto().getEstado())) {
                 throw new ReglaNegocioException("El producto o su asociación con el proveedor está inactiva");
             }
 
-            var imp = calculoImportesService.calcularLinea(item.cantidad(), item.precioUnitario(), item.descuento(), tasa);
+            var imp = calculoImportesService.calcularLinea(item.cantidad(), item.precioUnitario(), item.descuento(),
+                    BigDecimal.ZERO);
             lineasCalculadas.add(imp);
 
             DetallePedido detalle = new DetallePedido();
@@ -102,7 +106,7 @@ public class PedidoService {
             detallesGuardados.add(detallePedidoRepository.save(detalle));
         }
 
-        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, request.otrosCargos());
+        var doc = calculoImportesService.sumarDocumento(lineasCalculadas, BigDecimal.ZERO);
         pedidoGuardado.setSubtotal(doc.subtotal());
         pedidoGuardado.setDescuentos(doc.descuento());
         pedidoGuardado.setIgv(doc.igv());
@@ -118,7 +122,8 @@ public class PedidoService {
 
     @Transactional
     public void cancelarPedido(UUID pedidoId) {
-        Pedido pedido = pedidoRepository.findByIdForUpdate(pedidoId).filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId()))
+        Pedido pedido = pedidoRepository.findByIdForUpdate(pedidoId)
+                .filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId()))
                 .orElseThrow(() -> new RecursoNoEncontradoException("Pedido no encontrado con ID: " + pedidoId));
         if (pedido.getEstado() != EstadoPedido.REGISTRADO) {
             throw new ReglaNegocioException("Solo se puede cancelar un pedido en estado REGISTRADO");
@@ -131,7 +136,8 @@ public class PedidoService {
 
     @Transactional(readOnly = true)
     public List<PedidoResponse> listarTodos() {
-        return convertirListPedidosAResponse(pedidoRepository.findBySerieSucursalId(usuarioActualService.obtenerSucursalId()));
+        return convertirListPedidosAResponse(
+                pedidoRepository.findBySerieSucursalId(usuarioActualService.obtenerSucursalId()));
     }
 
     @Transactional(readOnly = true)
@@ -143,18 +149,21 @@ public class PedidoService {
 
     @Transactional(readOnly = true)
     public List<PedidoResponse> listarPorProveedor(UUID proveedorId) {
-        return convertirListPedidosAResponse(pedidoRepository.findByProveedorId(proveedorId).stream().filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList());
+        return convertirListPedidosAResponse(pedidoRepository.findByProveedorId(proveedorId).stream()
+                .filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList());
     }
 
     @Transactional(readOnly = true)
     public List<PedidoResponse> listarPorEstado(String estado) {
         EstadoPedido est = EstadoPedido.valueOf(estado.trim().toUpperCase());
-        return convertirListPedidosAResponse(pedidoRepository.findByEstado(est).stream().filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList());
+        return convertirListPedidosAResponse(pedidoRepository.findByEstado(est).stream()
+                .filter(doc -> usuarioActualService.pertenece(doc.getSerie().getSucursal().getId())).toList());
     }
 
     @Transactional(readOnly = true)
     public List<DetallePedidoResponse> listarDetalles(UUID pedidoId) {
-        pedidoRepository.findByIdAndSerieSucursalId(pedidoId, usuarioActualService.obtenerSucursalId()).orElseThrow(() -> new RecursoNoEncontradoException("Documento no encontrado"));
+        pedidoRepository.findByIdAndSerieSucursalId(pedidoId, usuarioActualService.obtenerSucursalId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Documento no encontrado"));
         return convertirListDetallesAResponse(detallePedidoRepository.findByPedidoId(pedidoId));
     }
 
@@ -180,8 +189,7 @@ public class PedidoService {
                 p.getIgv(),
                 p.getOtrosCargos(),
                 p.getImporteTotal(),
-                convertirListDetallesAResponse(detalles)
-        );
+                convertirListDetallesAResponse(detalles));
     }
 
     public List<PedidoResponse> convertirListPedidosAResponse(List<Pedido> pedidos) {
@@ -202,8 +210,7 @@ public class PedidoService {
                 d.getCantidad(),
                 d.getPrecioUnitario(),
                 d.getDescuento(),
-                d.getTotal()
-        );
+                d.getTotal());
     }
 
     public List<DetallePedidoResponse> convertirListDetallesAResponse(List<DetallePedido> detalles) {
