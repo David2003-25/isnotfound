@@ -1,5 +1,6 @@
 package com.bastard.isnotfound.model.catalogo;
 
+import com.bastard.isnotfound.model.enums.TipoAfectacionIgv;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -50,10 +51,14 @@ public class Producto implements Serializable {
     @Column(name = "precio_unitario_venta", precision = 18, scale = 4)
     private BigDecimal precioUnitarioVenta;
 
+    @NotNull
+    @Enumerated(EnumType.STRING)
+    @Column(name = "tipo_afectacion_igv", length = 15, nullable = false)
+    private TipoAfectacionIgv tipoAfectacionIgv;
+
     @Column(name = "foto_url", length = 500)
     private String fotoUrl;
 
     @Column(name = "estado", nullable = false)
     private Boolean estado = true;
 }
-

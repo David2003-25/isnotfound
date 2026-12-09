@@ -58,13 +58,15 @@ public class ProductoService {
         }
 
         Categoria categoria = categoriaRepository.findById(request.categoriaId())
-                .orElseThrow(() -> new RecursoNoEncontradoException("Categoría no encontrada con ID: " + request.categoriaId()));
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "Categoría no encontrada con ID: " + request.categoriaId()));
         if (!Boolean.TRUE.equals(categoria.getEstado())) {
             throw new ReglaNegocioException("La categoría seleccionada está inactiva");
         }
 
         UnidadMedida unidadMedida = unidadMedidaRepository.findById(request.unidadMedidaId())
-                .orElseThrow(() -> new RecursoNoEncontradoException("Unidad de medida no encontrada con ID: " + request.unidadMedidaId()));
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "Unidad de medida no encontrada con ID: " + request.unidadMedidaId()));
         if (!Boolean.TRUE.equals(unidadMedida.getEstado())) {
             throw new ReglaNegocioException("La unidad de medida seleccionada está inactiva");
         }
@@ -83,14 +85,18 @@ public class ProductoService {
         producto.setCodigoProducto(codigoProducto);
         producto.setPesoUnitario(request.pesoUnitario());
         producto.setPrecioUnitarioVenta(request.precioUnitarioVenta());
+        producto.setTipoAfectacionIgv(request.tipoAfectacionIgv());
         producto.setEstado(true);
 
         Producto guardado = productoRepository.save(producto);
-        inventarioService.configurarMinimo(guardado, request.stockMinimo() != null ? request.stockMinimo() : BigDecimal.ZERO);
+        inventarioService.configurarMinimo(guardado,
+                request.stockMinimo() != null ? request.stockMinimo() : BigDecimal.ZERO);
         auditoriaService.registrarEvento("PRODUCTOS", "CREAR", "Producto", guardado.getId().toString(),
                 "Producto creado " + codigoProducto + " (" + guardado.getNombre() + ")");
         notificacionService.notificarCruceStockBajo(
-                guardado, false, NotificacionService.estaBajo(true, BigDecimal.ZERO, inventarioService.minimoLocal(guardado)), BigDecimal.ZERO, inventarioService.minimoLocal(guardado));
+                guardado, false,
+                NotificacionService.estaBajo(true, BigDecimal.ZERO, inventarioService.minimoLocal(guardado)),
+                BigDecimal.ZERO, inventarioService.minimoLocal(guardado));
         return convertirProductoAResponse(guardado);
     }
 
@@ -105,7 +111,8 @@ public class ProductoService {
 
         if (request.categoriaId() != null && !request.categoriaId().equals(producto.getCategoria().getId())) {
             Categoria categoria = categoriaRepository.findById(request.categoriaId())
-                    .orElseThrow(() -> new RecursoNoEncontradoException("Categoría no encontrada con ID: " + request.categoriaId()));
+                    .orElseThrow(() -> new RecursoNoEncontradoException(
+                            "Categoría no encontrada con ID: " + request.categoriaId()));
             if (!Boolean.TRUE.equals(categoria.getEstado())) {
                 throw new ReglaNegocioException("La nueva categoría seleccionada está inactiva");
             }
@@ -115,10 +122,12 @@ public class ProductoService {
             if (productoRepository.tieneHistoriaOperativa(producto.getId())
                     || inventarioService.tieneFisicoEnEmpresa(producto)
                     || inventarioService.tieneReservaEnEmpresa(producto)) {
-                throw new ReglaNegocioException("No se puede cambiar la unidad base de un producto con existencias, presentaciones o historia operativa");
+                throw new ReglaNegocioException(
+                        "No se puede cambiar la unidad base de un producto con existencias, presentaciones o historia operativa");
             }
             UnidadMedida unidadMedida = unidadMedidaRepository.findById(request.unidadMedidaId())
-                    .orElseThrow(() -> new RecursoNoEncontradoException("Unidad de medida no encontrada con ID: " + request.unidadMedidaId()));
+                    .orElseThrow(() -> new RecursoNoEncontradoException(
+                            "Unidad de medida no encontrada con ID: " + request.unidadMedidaId()));
             if (!Boolean.TRUE.equals(unidadMedida.getEstado())) {
                 throw new ReglaNegocioException("La nueva unidad de medida seleccionada está inactiva");
             }
@@ -140,6 +149,17 @@ public class ProductoService {
             detallePrecio = " precio " + producto.getPrecioUnitarioVenta() + " -> " + request.precioUnitarioVenta();
             producto.setPrecioUnitarioVenta(request.precioUnitarioVenta());
         }
+        String detalleAfectacion = "";
+        if (request.tipoAfectacionIgv() != null
+                && request.tipoAfectacionIgv() != producto.getTipoAfectacionIgv()) {
+
+            detalleAfectacion = " afectación IGV "
+                    + producto.getTipoAfectacionIgv()
+                    + " -> "
+                    + request.tipoAfectacionIgv();
+
+            producto.setTipoAfectacionIgv(request.tipoAfectacionIgv());
+        }
         if (request.stockMinimo() != null) {
             calculoImportesService.validarEscala(request.stockMinimo(), 3, "stockMinimo");
             inventarioService.configurarMinimo(producto, request.stockMinimo());
@@ -148,10 +168,18 @@ public class ProductoService {
         Producto guardado = productoRepository.save(producto);
         boolean bajoDespues = NotificacionService.estaBajo(
                 Boolean.TRUE.equals(guardado.getEstado()), disponibleActual, inventarioService.minimoLocal(guardado));
-        notificacionService.notificarCruceStockBajo(guardado, bajoAntes, bajoDespues, disponibleActual, inventarioService.minimoLocal(guardado));
+        notificacionService.notificarCruceStockBajo(guardado, bajoAntes, bajoDespues, disponibleActual,
+                inventarioService.minimoLocal(guardado));
 
-        auditoriaService.registrarEvento("PRODUCTOS", "ACTUALIZAR", "Producto", guardado.getId().toString(),
-                "Producto actualizado " + guardado.getCodigoProducto() + detallePrecio);
+        auditoriaService.registrarEvento(
+                "PRODUCTOS",
+                "ACTUALIZAR",
+                "Producto",
+                guardado.getId().toString(),
+                "Producto actualizado "
+                        + guardado.getCodigoProducto()
+                        + detallePrecio
+                        + detalleAfectacion);
         return convertirProductoAResponse(guardado);
     }
 
@@ -202,7 +230,8 @@ public class ProductoService {
                 .orElseThrow(() -> new RecursoNoEncontradoException("Producto no encontrado con ID: " + id));
         if (!Boolean.TRUE.equals(producto.getCategoria().getEstado())
                 || !Boolean.TRUE.equals(producto.getUnidadMedida().getEstado())) {
-            throw new ReglaNegocioException("No se puede reactivar un producto cuya categoría o unidad de medida está inactiva");
+            throw new ReglaNegocioException(
+                    "No se puede reactivar un producto cuya categoría o unidad de medida está inactiva");
         }
         boolean bajoAntes = false;
         producto.setEstado(true);
@@ -210,7 +239,8 @@ public class ProductoService {
 
         BigDecimal disponible = inventarioService.calcularStockDisponibleSucursal(guardado);
         boolean bajoDespues = NotificacionService.estaBajo(true, disponible, inventarioService.minimoLocal(guardado));
-        notificacionService.notificarCruceStockBajo(guardado, bajoAntes, bajoDespues, disponible, inventarioService.minimoLocal(guardado));
+        notificacionService.notificarCruceStockBajo(guardado, bajoAntes, bajoDespues, disponible,
+                inventarioService.minimoLocal(guardado));
 
         auditoriaService.registrarEvento("PRODUCTOS", "ACTIVAR", "Producto", guardado.getId().toString(),
                 "Producto reactivado " + guardado.getCodigoProducto());
@@ -219,7 +249,8 @@ public class ProductoService {
     @Transactional
     public PresentacionResponse agregarPresentacion(CrearPresentacionRequest request) {
         Producto producto = productoRepository.findByIdForUpdate(request.productoId())
-                .orElseThrow(() -> new RecursoNoEncontradoException("Producto no encontrado con ID: " + request.productoId()));
+                .orElseThrow(() -> new RecursoNoEncontradoException(
+                        "Producto no encontrado con ID: " + request.productoId()));
         if (!Boolean.TRUE.equals(producto.getEstado())) {
             throw new ReglaNegocioException("No se pueden agregar presentaciones a un producto inactivo");
         }
@@ -227,7 +258,8 @@ public class ProductoService {
 
         String nombre = request.nombre().trim();
         if (productoPresentacionRepository.existsByProductoIdAndNombre(request.productoId(), nombre)) {
-            throw new RecursoDuplicadoException("Ya existe una presentación con el nombre: " + nombre + " para este producto");
+            throw new RecursoDuplicadoException(
+                    "Ya existe una presentación con el nombre: " + nombre + " para este producto");
         }
 
         ProductoPresentacion presentacion = new ProductoPresentacion();
@@ -237,7 +269,8 @@ public class ProductoService {
         presentacion.setEstado(true);
 
         ProductoPresentacion guardada = productoPresentacionRepository.save(presentacion);
-        auditoriaService.registrarEvento("PRODUCTOS", "CREAR_PRESENTACION", "ProductoPresentacion", guardada.getId().toString(),
+        auditoriaService.registrarEvento("PRODUCTOS", "CREAR_PRESENTACION", "ProductoPresentacion",
+                guardada.getId().toString(),
                 "Presentación creada " + nombre + " para " + producto.getCodigoProducto());
         return convertirPresentacionAResponse(guardada);
     }
@@ -248,7 +281,8 @@ public class ProductoService {
             throw new ReglaNegocioException("Debe enviar al menos un campo para actualizar la presentación");
         }
         ProductoPresentacion presentacion = productoPresentacionRepository.findById(request.id())
-                .orElseThrow(() -> new RecursoNoEncontradoException("Presentación no encontrada con ID: " + request.id()));
+                .orElseThrow(
+                        () -> new RecursoNoEncontradoException("Presentación no encontrada con ID: " + request.id()));
         productoRepository.findByIdForUpdate(presentacion.getProducto().getId()).orElseThrow();
 
         if (request.nombre() != null) {
@@ -259,7 +293,8 @@ public class ProductoService {
             productoPresentacionRepository.findByProductoIdAndNombre(presentacion.getProducto().getId(), nuevoNombre)
                     .filter(otra -> !otra.getId().equals(presentacion.getId()))
                     .ifPresent(otra -> {
-                        throw new RecursoDuplicadoException("Ya existe otra presentación con el nombre: " + nuevoNombre);
+                        throw new RecursoDuplicadoException(
+                                "Ya existe otra presentación con el nombre: " + nuevoNombre);
                     });
             presentacion.setNombre(nuevoNombre);
         }
@@ -269,7 +304,8 @@ public class ProductoService {
         }
 
         ProductoPresentacion guardada = productoPresentacionRepository.save(presentacion);
-        auditoriaService.registrarEvento("PRODUCTOS", "ACTUALIZAR_PRESENTACION", "ProductoPresentacion", guardada.getId().toString(),
+        auditoriaService.registrarEvento("PRODUCTOS", "ACTUALIZAR_PRESENTACION", "ProductoPresentacion",
+                guardada.getId().toString(),
                 "Presentación actualizada " + guardada.getNombre());
         return convertirPresentacionAResponse(guardada);
     }
@@ -277,25 +313,29 @@ public class ProductoService {
     @Transactional
     public void desactivarPresentacion(UUID presentacionId) {
         ProductoPresentacion presentacion = productoPresentacionRepository.findById(presentacionId)
-                .orElseThrow(() -> new RecursoNoEncontradoException("Presentación no encontrada con ID: " + presentacionId));
+                .orElseThrow(
+                        () -> new RecursoNoEncontradoException("Presentación no encontrada con ID: " + presentacionId));
         productoRepository.findByIdForUpdate(presentacion.getProducto().getId()).orElseThrow();
         presentacion.setEstado(false);
         productoPresentacionRepository.save(presentacion);
-        auditoriaService.registrarEvento("PRODUCTOS", "DESACTIVAR_PRESENTACION", "ProductoPresentacion", presentacion.getId().toString(),
+        auditoriaService.registrarEvento("PRODUCTOS", "DESACTIVAR_PRESENTACION", "ProductoPresentacion",
+                presentacion.getId().toString(),
                 "Presentación desactivada " + presentacion.getNombre());
     }
 
     @Transactional
     public void reactivarPresentacion(UUID presentacionId) {
         ProductoPresentacion presentacion = productoPresentacionRepository.findById(presentacionId)
-                .orElseThrow(() -> new RecursoNoEncontradoException("Presentación no encontrada con ID: " + presentacionId));
+                .orElseThrow(
+                        () -> new RecursoNoEncontradoException("Presentación no encontrada con ID: " + presentacionId));
         Producto producto = productoRepository.findByIdForUpdate(presentacion.getProducto().getId()).orElseThrow();
         if (!Boolean.TRUE.equals(producto.getEstado())) {
             throw new ReglaNegocioException("No se puede reactivar una presentación de un producto inactivo");
         }
         presentacion.setEstado(true);
         productoPresentacionRepository.save(presentacion);
-        auditoriaService.registrarEvento("PRODUCTOS", "ACTIVAR_PRESENTACION", "ProductoPresentacion", presentacion.getId().toString(),
+        auditoriaService.registrarEvento("PRODUCTOS", "ACTIVAR_PRESENTACION", "ProductoPresentacion",
+                presentacion.getId().toString(),
                 "Presentación reactivada " + presentacion.getNombre());
     }
 
@@ -348,8 +388,8 @@ public class ProductoService {
             return true;
         }
         boolean soloAlmacen = auth.getAuthorities().stream().anyMatch(a -> "ALMACENES".equals(a.getAuthority()))
-                && auth.getAuthorities().stream().noneMatch(a ->
-                "PRODUCTOS".equals(a.getAuthority()) || "VENTAS".equals(a.getAuthority()) || "COMPRAS".equals(a.getAuthority()));
+                && auth.getAuthorities().stream().noneMatch(a -> "PRODUCTOS".equals(a.getAuthority())
+                        || "VENTAS".equals(a.getAuthority()) || "COMPRAS".equals(a.getAuthority()));
         return !soloAlmacen;
     }
 
@@ -370,14 +410,14 @@ public class ProductoService {
                 producto.getNombre(),
                 producto.getPesoUnitario(),
                 verPrecio ? producto.getPrecioUnitarioVenta() : null,
+                producto.getTipoAfectacionIgv(),
                 inventarioService.minimoLocal(producto),
                 fisico,
                 reservado,
                 revision,
                 disponible,
                 storageService.urlPublica(producto.getFotoUrl()),
-                producto.getEstado()
-        );
+                producto.getEstado());
     }
 
     public List<ProductoResponse> convertirListProductosAResponse(List<Producto> productos) {
@@ -400,14 +440,14 @@ public class ProductoService {
                     p.getNombre(),
                     p.getPesoUnitario(),
                     verPrecio ? p.getPrecioUnitarioVenta() : null,
+                    p.getTipoAfectacionIgv(),
                     stock != null ? stock.minimo() : BigDecimal.ZERO,
                     fisico,
                     reservado,
                     revision,
                     disponible,
                     storageService.urlPublica(p.getFotoUrl()),
-                    p.getEstado()
-            ));
+                    p.getEstado()));
         }
         return responses;
     }
@@ -418,8 +458,7 @@ public class ProductoService {
                 presentacion.getProducto().getId(),
                 presentacion.getNombre(),
                 presentacion.getCantidadPresentacion(),
-                presentacion.getEstado()
-        );
+                presentacion.getEstado());
     }
 
     public List<PresentacionResponse> convertirListPresentacionesAResponse(List<ProductoPresentacion> presentaciones) {

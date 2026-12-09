@@ -31,6 +31,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import com.bastard.isnotfound.model.enums.TipoAfectacionIgv;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -98,9 +99,14 @@ class ReglasNegocioErpTest {
                 String prodJson = mockMvc
                                 .perform(post("/api/producto/registrar").header("Authorization", "Bearer " + token)
                                                 .contentType(MediaType.APPLICATION_JSON)
-                                                .content(objectMapper.writeValueAsString(new CrearProductoRequest(catId,
-                                                                umId, "Prod Reg", "REG00001",
-                                                                new BigDecimal("1.000"), new BigDecimal("100.00"),
+                                                .content(objectMapper.writeValueAsString(new CrearProductoRequest(
+                                                                catId,
+                                                                umId,
+                                                                "Prod Reg",
+                                                                "REG00001",
+                                                                new BigDecimal("1.000"),
+                                                                new BigDecimal("100.00"),
+                                                                TipoAfectacionIgv.GRAVADO,
                                                                 BigDecimal.ZERO))))
                                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
                 UUID prodId = UUID.fromString(objectMapper.readTree(prodJson).get("id").asText());
@@ -143,7 +149,8 @@ class ReglasNegocioErpTest {
                 String ventaRes = mockMvc.perform(post("/api/venta/registrar")
                                 .header("Authorization", "Bearer " + token)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(new RegistrarVentaRequest( clienteId, profId, Moneda.USD, FormaPago.CONTADO,
+                                .content(objectMapper.writeValueAsString(new RegistrarVentaRequest(clienteId, profId,
+                                                Moneda.USD, FormaPago.CONTADO,
                                                 BigDecimal.ZERO,
                                                 List.of(new ItemVentaRequest(prodId, new BigDecimal("10.000"),
                                                                 new BigDecimal("30.0000"),
@@ -204,7 +211,8 @@ class ReglasNegocioErpTest {
                 // Escala inválida (4 decimales en cantidad) rechazada
                 mockMvc.perform(post("/api/venta/registrar").header("Authorization", "Bearer " + token)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(new RegistrarVentaRequest( clienteId, null, Moneda.PEN, FormaPago.CONTADO,
+                                .content(objectMapper.writeValueAsString(new RegistrarVentaRequest(clienteId, null,
+                                                Moneda.PEN, FormaPago.CONTADO,
                                                 BigDecimal.ZERO,
                                                 List.of(new ItemVentaRequest(prodId, new BigDecimal("1.2345"),
                                                                 new BigDecimal("10.00"),
@@ -245,9 +253,14 @@ class ReglasNegocioErpTest {
                 String prodJson = mockMvc
                                 .perform(post("/api/producto/registrar").header("Authorization", "Bearer " + adminToken)
                                                 .contentType(MediaType.APPLICATION_JSON)
-                                                .content(objectMapper.writeValueAsString(new CrearProductoRequest(catId,
-                                                                umId1, "Prod Pres", "PRS00001",
-                                                                new BigDecimal("1.000"), new BigDecimal("85.50"),
+                                                .content(objectMapper.writeValueAsString(new CrearProductoRequest(
+                                                                catId,
+                                                                umId1,
+                                                                "Prod Pres",
+                                                                "PRS00001",
+                                                                new BigDecimal("1.000"),
+                                                                new BigDecimal("85.50"),
+                                                                TipoAfectacionIgv.GRAVADO,
                                                                 new BigDecimal("5.000")))))
                                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
                 UUID prodId = UUID.fromString(objectMapper.readTree(prodJson).get("id").asText());
@@ -281,7 +294,7 @@ class ReglasNegocioErpTest {
                 mockMvc.perform(patch("/api/producto/actualizar").header("Authorization", "Bearer " + adminToken)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(new ActualizarProductoRequest(
-                                                prodId, null, umId2, null, null, null, null))))
+                                                prodId, null, umId2, null, null, null, null, null))))
                                 .andExpect(status().isBadRequest());
 
                 // R24: Subida de imagen con MIME falso debe rechazarse (400)
