@@ -1,5 +1,7 @@
 package com.bastard.isnotfound.dto.catalogo.response;
 
+import com.bastard.isnotfound.model.enums.TipoAfectacionIgv;
+
 import java.math.BigDecimal;
 import java.util.UUID;
 
@@ -13,6 +15,7 @@ public record ProductoResponse(
         String nombre,
         BigDecimal pesoUnitario,
         BigDecimal precioUnitarioVenta,
+        TipoAfectacionIgv tipoAfectacionIgv,
         BigDecimal stockMinimo,
         BigDecimal stockFisico,
         BigDecimal stockReservado,
