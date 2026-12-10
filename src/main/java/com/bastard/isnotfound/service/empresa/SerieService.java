@@ -14,6 +14,7 @@ import com.bastard.isnotfound.repository.empresa.SucursalRepository;
 import com.bastard.isnotfound.repository.facturacion.ComprobanteRepository;
 import com.bastard.isnotfound.repository.inventario.AlmacenRepository;
 import com.bastard.isnotfound.service.auditoria.AuditoriaService;
+import com.bastard.isnotfound.service.seguridad.PoliticaPrivilegiosService;
 import com.bastard.isnotfound.service.seguridad.UsuarioActualService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
@@ -33,6 +34,7 @@ public class SerieService {
     private final AlmacenRepository almacenRepository;
     private final UsuarioActualService usuarioActualService;
     private final AuditoriaService auditoriaService;
+    private final PoliticaPrivilegiosService privilegios;
 
     @Transactional
     public SerieResponse registrarSerie(CrearSerieRequest request) {
@@ -46,15 +48,26 @@ public class SerieService {
 
     private SerieResponse registrarSerieInterna(CrearSerieRequest request, UUID anteriorId) {
         if (request.correlativoInicial() != null && request.correlativoInicial() != 0L) throw new ReglaNegocioException("El correlativo inicial debe ser cero");
-        if (request.sucursalId() != null) usuarioActualService.validarSucursal(request.sucursalId());
+        privilegios.bloquearEmpresa("EMPRESA");
+        UUID empresaId = usuarioActualService.obtenerEmpresaId();
+        UUID sucursalId = request.sucursalId();
+        if (anteriorId != null) {
+            UUID sucursalAnteriorId = obtenerSucursalDeSerie(anteriorId, empresaId);
+            if (sucursalId != null && !sucursalId.equals(sucursalAnteriorId)) {
+                usuarioActualService.validarSucursalDeEmpresa(sucursalId);
+                throw new ReglaNegocioException("La serie sustituta debe pertenecer a la sucursal de la serie anterior");
+            }
+            sucursalId = sucursalAnteriorId;
+        } else if (sucursalId == null) {
+            sucursalId = usuarioActualService.obtenerSucursalId();
+        }
+        Sucursal sucursal = bloquearSucursal(sucursalId, empresaId);
         String serieTexto = request.serie().trim().toUpperCase(Locale.ROOT);
         String tipoDoc = validarTipoDocumento(request.tipoDocumento());
         if (serieRepository.existsByTipoDocumentoAndSerie(tipoDoc, serieTexto)) {
             throw new RecursoDuplicadoException("Ya existe una serie registrada para este tipo de documento: " + serieTexto);
         }
 
-        Sucursal sucursal = sucursalRepository.findByIdForUpdate(usuarioActualService.obtenerSucursalId())
-                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró la sucursal con ID: " + request.sucursalId()));
         if (!Boolean.TRUE.equals(sucursal.getEstado())) {
             throw new ReglaNegocioException("No se puede registrar una serie en una sucursal inactiva");
         }
@@ -62,7 +75,9 @@ public class SerieService {
         if (!serieTexto.matches("[A-Z0-9]{1,12}")) throw new ReglaNegocioException("Código de serie inválido");
         var activas = serieRepository.findBySucursalIdAndTipoDocumentoAndEstadoTrue(sucursal.getId(), tipoDoc);
         if (activas.size() > 1) throw new ReglaNegocioException("Configuración de series ambigua");
-        if (anteriorId != null && (activas.isEmpty() || !activas.getFirst().getId().equals(anteriorId))) throw new RecursoDuplicadoException("La serie activa cambió. Actualice la configuración antes de sustituirla");
+        if (anteriorId != null && (activas.isEmpty() || !activas.getFirst().getId().equals(anteriorId))) {
+            throw new RecursoDuplicadoException("La serie anterior debe seguir activa y corresponder al tipo de la sustituta");
+        }
         if (!activas.isEmpty()) {
             if (anteriorId == null) throw new RecursoDuplicadoException("Ya existe una serie activa para " + tipoDoc);
             Serie anterior = serieRepository.findByIdForUpdate(activas.getFirst().getId()).orElseThrow();
@@ -141,9 +156,10 @@ public class SerieService {
 
     @Transactional
     public void desactivarSerie(UUID serieId) {
-        Serie actual = serieRepository.findById(serieId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException("No se encontró la serie con ID: " + serieId));
-        sucursalRepository.findByIdForUpdate(actual.getSucursal().getId()).orElseThrow();
-        Serie serie = serieRepository.findByIdForUpdate(serieId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow();
+        privilegios.bloquearEmpresa("EMPRESA");
+        UUID empresaId = usuarioActualService.obtenerEmpresaId();
+        bloquearSucursal(obtenerSucursalDeSerie(serieId, empresaId), empresaId);
+        Serie serie = bloquearSerie(serieId);
         serie.setEstado(false);
         serieRepository.save(serie);
         auditoriaService.registrarEvento("EMPRESA", "DESACTIVAR", "Serie", serie.getId().toString(),
@@ -152,12 +168,13 @@ public class SerieService {
 
     @Transactional
     public void reactivarSerie(UUID serieId) {
-        Serie actual = serieRepository.findById(serieId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException("No se encontró la serie con ID: " + serieId));
-        Sucursal sucursal = sucursalRepository.findByIdForUpdate(actual.getSucursal().getId()).orElseThrow();
+        privilegios.bloquearEmpresa("EMPRESA");
+        UUID empresaId = usuarioActualService.obtenerEmpresaId();
+        Sucursal sucursal = bloquearSucursal(obtenerSucursalDeSerie(serieId, empresaId), empresaId);
         if (!Boolean.TRUE.equals(sucursal.getEstado())) {
             throw new ReglaNegocioException("No se puede reactivar una serie de una sucursal inactiva");
         }
-        Serie serie = serieRepository.findByIdForUpdate(serieId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow();
+        Serie serie = bloquearSerie(serieId);
         if (serieRepository.findBySucursalIdAndTipoDocumentoAndEstadoTrue(sucursal.getId(), serie.getTipoDocumento()).stream().anyMatch(s -> !s.getId().equals(serieId))) {
             throw new RecursoDuplicadoException("Ya existe una serie activa para " + serie.getTipoDocumento());
         }
@@ -169,13 +186,14 @@ public class SerieService {
 
     @Transactional(readOnly = true)
     public SerieResponse obtenerPorId(UUID serieId) {
-        Serie serie = serieRepository.findById(serieId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException("No se encontró la serie con ID: " + serieId));
-        return convertirSerieAResponse(serie);
+        return serieRepository.findByIdAndSucursalEmpresaId(serieId, usuarioActualService.obtenerEmpresaId())
+                .map(this::convertirSerieAResponse)
+                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró la serie con ID: " + serieId));
     }
 
     @Transactional(readOnly = true)
     public List<SerieResponse> listarPorSucursal(UUID sucursalId) {
-        usuarioActualService.validarSucursal(sucursalId);
+        usuarioActualService.validarSucursalDeEmpresa(sucursalId);
         return serieRepository.findBySucursalId(sucursalId).stream()
                 .map(this::convertirSerieAResponse)
                 .toList();
@@ -199,6 +217,21 @@ public class SerieService {
         return serieRepository.findBySucursalIdAndTipoDocumentoAndEstadoTrue(sucursalId, tipoNorm).stream()
                 .map(this::convertirSerieAResponse)
                 .toList();
+    }
+
+    private UUID obtenerSucursalDeSerie(UUID serieId, UUID empresaId) {
+        return serieRepository.findSucursalIdBySerieIdAndEmpresaId(serieId, empresaId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró la serie con ID: " + serieId));
+    }
+
+    private Sucursal bloquearSucursal(UUID sucursalId, UUID empresaId) {
+        return sucursalRepository.findByIdAndEmpresaIdForUpdate(sucursalId, empresaId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Sucursal no encontrada con ID: " + sucursalId));
+    }
+
+    private Serie bloquearSerie(UUID serieId) {
+        return serieRepository.findByIdForUpdate(serieId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró la serie con ID: " + serieId));
     }
 
     private void validarContextoSerie(UUID sucursalId, String tipoNorm, UUID facturaId, UUID almacenId) {

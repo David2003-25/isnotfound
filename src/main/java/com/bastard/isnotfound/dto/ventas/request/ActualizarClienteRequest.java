@@ -15,5 +15,6 @@ public record ActualizarClienteRequest(
         @Size(max = 50) String departamento,
         @Size(max = 50) String provincia,
         @Size(max = 50) String distrito,
-        @Size(max = 255) String direccion
+        @Size(max = 255) String direccion,
+        @Size(max = 11) String ruc
 ) {}

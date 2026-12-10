@@ -5,9 +5,11 @@ import com.bastard.isnotfound.dto.proveedor.request.CrearProveedorRequest;
 import com.bastard.isnotfound.dto.proveedor.response.ProveedorResponse;
 import com.bastard.isnotfound.exception.RecursoDuplicadoException;
 import com.bastard.isnotfound.exception.RecursoNoEncontradoException;
+import com.bastard.isnotfound.exception.ReglaNegocioException;
 import com.bastard.isnotfound.model.compras.Proveedor;
 import com.bastard.isnotfound.repository.compras.ProveedorRepository;
 import com.bastard.isnotfound.service.auditoria.AuditoriaService;
+import com.bastard.isnotfound.service.comun.IdentificadoresComerciales;
 
 import lombok.RequiredArgsConstructor;
 
@@ -31,13 +33,12 @@ public class ProveedorService {
 
         String tipoDoc = request.tipoDocumento().trim();
         String numDoc = request.numeroDocumento().trim();
+        validarDocumento(tipoDoc, numDoc);
 
         if (proveedorRepository.existsByTipoDocumentoAndNumeroDocumento(
                 tipoDoc, numDoc)) {
 
-            throw new RecursoDuplicadoException(
-                    "Ya existe un proveedor con el documento: "
-                            + tipoDoc + " - " + numDoc);
+            throw new RecursoDuplicadoException(mensajeDocumentoDuplicado(tipoDoc, numDoc));
         }
 
         Proveedor proveedor = new Proveedor();
@@ -53,7 +54,8 @@ public class ProveedorService {
         proveedor.setContacto(request.contacto());
         proveedor.setEstado(true);
 
-        Proveedor guardado = proveedorRepository.save(proveedor);
+        Proveedor guardado = IdentificadoresComerciales.guardar(
+                () -> proveedorRepository.saveAndFlush(proveedor), mensajeDocumentoDuplicado(tipoDoc, numDoc));
 
         auditoriaService.registrarEvento(
                 "COMPRAS",
@@ -70,9 +72,22 @@ public class ProveedorService {
     public ProveedorResponse actualizarProveedor(
             ActualizarProveedorRequest request) {
 
-        Proveedor proveedor = proveedorRepository.findById(request.id())
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Proveedor no encontrado con ID: " + request.id()));
+        Proveedor proveedor = bloquearProveedor(request.id());
+        String tipo = proveedor.getTipoDocumento();
+        String documentoAnterior = proveedor.getNumeroDocumento();
+        if (request.numeroDocumento() != null) {
+            String documento = request.numeroDocumento().trim();
+            if (documento.isBlank() || !documento.equals(documentoAnterior)) {
+                validarDocumento(tipo, documento);
+                if (proveedorRepository.tieneDocumentosComerciales(proveedor.getId())) {
+                    throw new ReglaNegocioException("No se puede modificar el documento porque el proveedor tiene documentos comerciales asociados.");
+                }
+                if (proveedorRepository.existsByTipoDocumentoAndNumeroDocumentoAndIdNot(tipo, documento, proveedor.getId())) {
+                    throw new RecursoDuplicadoException(mensajeDocumentoDuplicado(tipo, documento));
+                }
+                proveedor.setNumeroDocumento(documento);
+            }
+        }
 
         if (request.razonSocial() != null &&
                 !request.razonSocial().isBlank()) {
@@ -104,7 +119,8 @@ public class ProveedorService {
             proveedor.setContacto(request.contacto());
         }
 
-        Proveedor guardado = proveedorRepository.save(proveedor);
+        Proveedor guardado = IdentificadoresComerciales.guardar(
+                () -> proveedorRepository.saveAndFlush(proveedor), mensajeDocumentoDuplicado(tipo, proveedor.getNumeroDocumento()));
 
         auditoriaService.registrarEvento(
                 "COMPRAS",
@@ -112,6 +128,7 @@ public class ProveedorService {
                 "Proveedor",
                 guardado.getId().toString(),
                 "Proveedor actualizado: " + guardado.getRazonSocial()
+                        + IdentificadoresComerciales.detalleCambio("documento", documentoAnterior, guardado.getNumeroDocumento())
         );
 
         return convertirProveedorAResponse(guardado);
@@ -120,9 +137,7 @@ public class ProveedorService {
     @Transactional
     public void desactivarProveedor(UUID id) {
 
-        Proveedor proveedor = proveedorRepository.findById(id)
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Proveedor no encontrado con ID: " + id));
+        Proveedor proveedor = bloquearProveedor(id);
 
         if (!Boolean.TRUE.equals(proveedor.getEstado())) {
             return;
@@ -143,9 +158,7 @@ public class ProveedorService {
     @Transactional
     public void reactivarProveedor(UUID id) {
 
-        Proveedor proveedor = proveedorRepository.findById(id)
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Proveedor no encontrado con ID: " + id));
+        Proveedor proveedor = bloquearProveedor(id);
 
         if (Boolean.TRUE.equals(proveedor.getEstado())) {
             return;
@@ -185,6 +198,26 @@ public class ProveedorService {
 
         return convertirListAResponse(
                 proveedorRepository.findByEstado(estado));
+    }
+
+    private Proveedor bloquearProveedor(UUID id) {
+        return proveedorRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Proveedor no encontrado con ID: " + id));
+    }
+
+    private void validarDocumento(String tipo, String documento) {
+        if (tipo == null || tipo.isBlank()) {
+            throw new ReglaNegocioException("El proveedor debe tener un tipo de documento para validar su número");
+        }
+        if ("RUC".equalsIgnoreCase(tipo.trim())) {
+            IdentificadoresComerciales.validarRuc(documento);
+        } else {
+            IdentificadoresComerciales.validarLongitud(documento, 20, "El número de documento");
+        }
+    }
+
+    private String mensajeDocumentoDuplicado(String tipo, String documento) {
+        return "Ya existe un proveedor con el documento: " + tipo + " - " + documento;
     }
 
     public ProveedorResponse convertirProveedorAResponse(

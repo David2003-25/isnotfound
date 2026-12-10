@@ -53,7 +53,7 @@ public class PedidoService {
 
         Usuario usuario = usuarioActualService.obtenerUsuario();
 
-        Proveedor proveedor = proveedorRepository.findById(request.proveedorId())
+        Proveedor proveedor = proveedorRepository.findByIdParaDocumento(request.proveedorId())
                 .orElseThrow(() -> new RecursoNoEncontradoException(
                         "Proveedor no encontrado con ID: " + request.proveedorId()));
         if (!Boolean.TRUE.equals(proveedor.getEstado())) {

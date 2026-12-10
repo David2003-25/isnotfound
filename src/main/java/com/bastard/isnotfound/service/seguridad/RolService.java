@@ -11,17 +11,18 @@ import com.bastard.isnotfound.model.seguridad.Rol;
 import com.bastard.isnotfound.model.seguridad.Usuario;
 import com.bastard.isnotfound.repository.seguridad.ModuloRepository;
 import com.bastard.isnotfound.repository.seguridad.RolRepository;
+import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
 import com.bastard.isnotfound.service.auditoria.AuditoriaService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -29,13 +30,13 @@ public class RolService {
 
     private final RolRepository rolRepository;
     private final ModuloRepository moduloRepository;
-    private final com.bastard.isnotfound.repository.seguridad.UsuarioRepository usuarioRepository;
-    private final UsuarioActualService usuarioActualService;
+    private final UsuarioRepository usuarioRepository;
     private final AuditoriaService auditoriaService;
+    private final PoliticaPrivilegiosService privilegios;
 
     @Transactional(readOnly = true)
     public List<RolDetalleResponse> listarTodos() {
-        return rolRepository.findAll().stream()
+        return rolRepository.findAllConModulos().stream()
                 .map(r -> new RolDetalleResponse(r.getId(), r.getNombre(), Set.copyOf(r.getModulos())))
                 .toList();
     }
@@ -49,22 +50,17 @@ public class RolService {
 
     @Transactional
     public RolDetalleResponse crearRol(CrearRolRequest request) {
-        String nombre = request.nombre().trim().toUpperCase();
+        Usuario actor = privilegios.bloquearEmpresa("USUARIOS");
+        String nombre = request.nombre().trim().toUpperCase(Locale.ROOT);
         if (rolRepository.existsByNombre(nombre)) {
             throw new RecursoDuplicadoException("Ya existe un rol con el nombre: " + nombre);
         }
 
-        Set<Modulo> modulos = new HashSet<>(moduloRepository.findAllById(request.modulosIds()));
-        if (modulos.size() != request.modulosIds().size()) {
-            throw new ReglaNegocioException("Uno o más módulos especificados no existen");
-        }
-
-        Usuario actor = usuarioActualService.obtenerUsuario();
-        validarPrivilegiosModulos(actor, modulos);
+        Set<Modulo> modulos = cargarModulos(request.modulosIds());
+        privilegios.validarDelegacion(actor.getRol(), modulos);
 
         Rol rol = new Rol();
         rol.setNombre(nombre);
-        rol.setEsAdministrador(false);
         rol.setModulos(modulos);
         Rol guardado = rolRepository.save(rol);
 
@@ -76,43 +72,31 @@ public class RolService {
 
     @Transactional
     public RolDetalleResponse actualizarRol(ActualizarRolRequest request) {
-        if (!Boolean.TRUE.equals(usuarioActualService.obtenerUsuario().getRol().getEsAdministrador())) throw new AccessDeniedException("La edición de roles compartidos requiere administrador");
+        Usuario actor = privilegios.bloquearEmpresa("USUARIOS");
+        UUID empresaId = actor.getSucursal().getEmpresa().getId();
         Rol rol = rolRepository.findByIdForUpdate(request.id())
                 .orElseThrow(() -> new RecursoNoEncontradoException("Rol no encontrado con ID: " + request.id()));
+        privilegios.validarDelegacion(actor.getRol(), rol.getModulos());
 
-        Usuario actor = usuarioActualService.obtenerUsuario();
-        boolean actorEsAdmin = Boolean.TRUE.equals(actor.getRol().getEsAdministrador());
-        if (usuarioRepository.existsByRolIdAndSucursalIdNot(rol.getId(), actor.getSucursal().getId())) throw new AccessDeniedException("El rol se usa en otra sucursal; no se puede editar localmente");
-
-        if (!actorEsAdmin && rol.getId().equals(actor.getRol().getId())) {
-            throw new AccessDeniedException("No puedes modificar tu propio rol");
-        }
-        if (Boolean.TRUE.equals(rol.getEsAdministrador()) && !actorEsAdmin) {
-            throw new AccessDeniedException("Solo un administrador puede modificar el rol administrador");
-        }
-
-        String nombre = request.nombre().trim().toUpperCase();
+        String nombre = request.nombre().trim().toUpperCase(Locale.ROOT);
         if (!rol.getNombre().equalsIgnoreCase(nombre) && rolRepository.existsByNombre(nombre)) {
             throw new RecursoDuplicadoException("Ya existe otro rol con el nombre: " + nombre);
         }
 
-        Set<Modulo> modulos = new HashSet<>(moduloRepository.findAllById(request.modulosIds()));
-        if (modulos.size() != request.modulosIds().size()) {
-            throw new ReglaNegocioException("Uno o más módulos especificados no existen");
-        }
-
-        validarPrivilegiosModulos(actor, modulos);
-
-        if (Boolean.TRUE.equals(rol.getEsAdministrador())) {
-            Set<String> codigos = modulos.stream().map(Modulo::getCodigo).collect(Collectors.toSet());
-            if (!codigos.contains("USUARIOS") || !codigos.contains("EMPRESA")) {
-                throw new ReglaNegocioException("El rol administrador debe conservar al menos USUARIOS y EMPRESA");
-            }
-        }
+        Set<Modulo> modulos = cargarModulos(request.modulosIds());
+        privilegios.validarDelegacion(actor.getRol(), modulos);
+        Set<UUID> catalogo = privilegios.obtenerCatalogo();
+        boolean pierdeAdministradores = privilegios.tieneTodosLosModulos(rol.getModulos(), catalogo)
+                && !privilegios.tieneTodosLosModulos(modulos, catalogo)
+                && usuarioRepository.existsByRolIdAndSucursalEmpresaIdAndSucursalEstadoTrueAndEstadoTrue(rol.getId(), empresaId);
 
         rol.setNombre(nombre);
         rol.setModulos(modulos);
         Rol guardado = rolRepository.save(rol);
+        if (pierdeAdministradores) {
+            rolRepository.flush();
+            privilegios.validarAdministradorRestante(empresaId, catalogo);
+        }
 
         auditoriaService.registrarEvento("USUARIOS", "ACTUALIZAR", "Rol", guardado.getId().toString(),
                 "Rol actualizado: " + guardado.getNombre());
@@ -120,17 +104,11 @@ public class RolService {
         return new RolDetalleResponse(guardado.getId(), guardado.getNombre(), Set.copyOf(guardado.getModulos()));
     }
 
-    private void validarPrivilegiosModulos(Usuario actor, Set<Modulo> modulosSolicitados) {
-        if (Boolean.TRUE.equals(actor.getRol().getEsAdministrador())) {
-            return;
+    private Set<Modulo> cargarModulos(Collection<UUID> ids) {
+        Set<Modulo> modulos = new HashSet<>(moduloRepository.findAllById(ids));
+        if (modulos.size() != ids.size()) {
+            throw new ReglaNegocioException("La lista contiene módulos inexistentes o repetidos");
         }
-        Set<UUID> modulosActor = actor.getRol().getModulos().stream()
-                .map(Modulo::getId)
-                .collect(Collectors.toSet());
-        for (Modulo m : modulosSolicitados) {
-            if (!modulosActor.contains(m.getId())) {
-                throw new AccessDeniedException("No puedes otorgar módulos fuera de tus propias autoridades: " + m.getCodigo());
-            }
-        }
+        return modulos;
     }
 }

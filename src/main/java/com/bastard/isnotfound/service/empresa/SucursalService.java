@@ -14,12 +14,15 @@ import com.bastard.isnotfound.repository.empresa.SucursalRepository;
 import com.bastard.isnotfound.repository.inventario.AlmacenRepository;
 import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
 import com.bastard.isnotfound.service.auditoria.AuditoriaService;
+import com.bastard.isnotfound.service.comun.IdentificadoresComerciales;
+import com.bastard.isnotfound.service.seguridad.PoliticaPrivilegiosService;
+import com.bastard.isnotfound.service.seguridad.UsuarioActualService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -31,16 +34,17 @@ public class SucursalService {
     private final AlmacenRepository almacenRepository;
     private final SerieRepository serieRepository;
     private final UsuarioRepository usuarioRepository;
-    private final com.bastard.isnotfound.service.seguridad.UsuarioActualService usuarioActualService;
+    private final UsuarioActualService usuarioActualService;
     private final AuditoriaService auditoriaService;
+    private final PoliticaPrivilegiosService privilegios;
 
     @Transactional
     public SucursalResponse registrarSucursal(CrearSucursalRequest request) {
-        if (!Boolean.TRUE.equals(usuarioActualService.obtenerUsuario().getRol().getEsAdministrador())) throw new org.springframework.security.access.AccessDeniedException("Solo un administrador puede crear sucursales");
+        privilegios.bloquearEmpresa("EMPRESA");
+        usuarioActualService.validarEmpresa(request.empresaId());
         if (sucursalRepository.existsByEmpresaIdAndCodigoEstablecimiento(request.empresaId(),
                 request.codigoEstablecimiento())) {
-            throw new RecursoDuplicadoException(
-                    "Ya existe una sucursal con el código de establecimiento: " + request.codigoEstablecimiento());
+            throw new RecursoDuplicadoException(mensajeCodigoDuplicado(request.codigoEstablecimiento()));
         }
 
         Empresa empresa = empresaRepository.findById(request.empresaId())
@@ -60,7 +64,8 @@ public class SucursalService {
         sucursal.setEmail(request.email() != null ? request.email().toLowerCase().trim() : null);
         sucursal.setEstado(true);
 
-        Sucursal guardada = sucursalRepository.save(sucursal);
+        Sucursal guardada = IdentificadoresComerciales.guardar(
+                () -> sucursalRepository.saveAndFlush(sucursal), mensajeCodigoDuplicado(request.codigoEstablecimiento()));
 
         auditoriaService.registrarEvento(
                 "EMPRESA",
@@ -74,10 +79,17 @@ public class SucursalService {
 
     @Transactional
     public SucursalResponse actualizarSucursal(ActualizarSucursalRequest request) {
-        usuarioActualService.validarSucursal(request.id());
-        Sucursal sucursal = sucursalRepository.findByIdForUpdate(request.id())
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Sucursal no encontrada con ID: " + request.id()));
+        Sucursal sucursal = bloquearSucursalAdministrativa(request.id());
+        String codigoAnterior = sucursal.getCodigoEstablecimiento();
+        String codigo = request.codigoEstablecimiento();
+        if (codigo != null) {
+            IdentificadoresComerciales.validarLongitud(codigo, 12, "El código de establecimiento");
+            if (!codigo.equals(codigoAnterior) && sucursalRepository.existsByEmpresaIdAndCodigoEstablecimientoAndIdNot(
+                    sucursal.getEmpresa().getId(), codigo, sucursal.getId())) {
+                throw new RecursoDuplicadoException(mensajeCodigoDuplicado(codigo));
+            }
+            sucursal.setCodigoEstablecimiento(codigo);
+        }
 
         if (request.nombre() != null && !request.nombre().isBlank()) {
             sucursal.setNombre(request.nombre());
@@ -104,23 +116,23 @@ public class SucursalService {
             sucursal.setEmail(request.email().toLowerCase().trim());
         }
 
-        Sucursal guardada = sucursalRepository.save(sucursal);
+        Sucursal guardada = IdentificadoresComerciales.guardar(
+                () -> sucursalRepository.saveAndFlush(sucursal), mensajeCodigoDuplicado(sucursal.getCodigoEstablecimiento()));
 
         auditoriaService.registrarEvento(
                 "EMPRESA",
                 "ACTUALIZAR",
                 "Sucursal",
                 guardada.getId().toString(),
-                "Sucursal actualizada: " + guardada.getCodigoEstablecimiento());
+                "Sucursal actualizada: " + guardada.getCodigoEstablecimiento()
+                        + IdentificadoresComerciales.detalleCambio("código de establecimiento", codigoAnterior, guardada.getCodigoEstablecimiento()));
 
         return convertirSucursalAResponse(guardada);
     }
 
     @Transactional
     public void desactivarSucursal(UUID id) {
-        usuarioActualService.validarSucursal(id);
-        Sucursal sucursal = sucursalRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new RecursoNoEncontradoException("Sucursal no encontrada con ID: " + id));
+        Sucursal sucursal = bloquearSucursalAdministrativa(id);
 
         long usuariosActivos = usuarioRepository.countBySucursalIdAndEstadoTrue(id);
         if (usuariosActivos > 0) {
@@ -150,11 +162,7 @@ public class SucursalService {
 
     @Transactional
     public void reactivarSucursal(UUID id) {
-        usuarioActualService.validarSucursal(id);
-
-        Sucursal sucursal = sucursalRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Sucursal no encontrada con ID: " + id));
+        Sucursal sucursal = bloquearSucursalAdministrativa(id);
 
         if (Boolean.TRUE.equals(sucursal.getEstado())) {
             return;
@@ -173,25 +181,37 @@ public class SucursalService {
 
     @Transactional(readOnly = true)
     public SucursalResponse obtenerPorId(UUID id) {
-        usuarioActualService.validarSucursal(id);
-        Sucursal sucursal = sucursalRepository.findById(id)
-                .orElseThrow(() -> new RecursoNoEncontradoException("Sucursal no encontrada con ID: " + id));
-        return convertirSucursalAResponse(sucursal);
+        return convertirSucursalAResponse(usuarioActualService.validarSucursalDeEmpresa(id));
     }
 
     @Transactional(readOnly = true)
     public List<SucursalResponse> listarPorEmpresa(UUID empresaId) {
+        usuarioActualService.validarEmpresa(empresaId);
         return convertirListAResponse(sucursalRepository.findByEmpresaId(empresaId));
     }
 
     @Transactional(readOnly = true)
     public List<SucursalResponse> listarPorEstado(Boolean estado) {
-        return convertirListAResponse(sucursalRepository.findByEstado(estado));
+        if (usuarioActualService.tieneAutoridad("EMPRESA") || usuarioActualService.tieneAutoridad("USUARIOS")) {
+            return convertirListAResponse(sucursalRepository.findByEmpresaIdAndEstado(usuarioActualService.obtenerEmpresaId(), estado));
+        }
+        Sucursal sucursal = usuarioActualService.obtenerSucursal();
+        return Objects.equals(estado, sucursal.getEstado()) ? List.of(convertirSucursalAResponse(sucursal)) : List.of();
     }
 
     @Transactional(readOnly = true)
     public List<SucursalResponse> listarTodas() {
-        return List.of(convertirSucursalAResponse(usuarioActualService.obtenerSucursal()));
+        return convertirListAResponse(sucursalRepository.findByEmpresaId(usuarioActualService.obtenerEmpresaId()));
+    }
+
+    private Sucursal bloquearSucursalAdministrativa(UUID id) {
+        privilegios.bloquearEmpresa("EMPRESA");
+        return sucursalRepository.findByIdAndEmpresaIdForUpdate(id, usuarioActualService.obtenerEmpresaId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Sucursal no encontrada con ID: " + id));
+    }
+
+    private String mensajeCodigoDuplicado(String codigo) {
+        return "Ya existe una sucursal con el código de establecimiento: " + codigo;
     }
 
     public SucursalResponse convertirSucursalAResponse(Sucursal sucursal) {
@@ -212,11 +232,6 @@ public class SucursalService {
     }
 
     public List<SucursalResponse> convertirListAResponse(List<Sucursal> sucursales) {
-        List<SucursalResponse> responses = new ArrayList<>();
-        for (Sucursal sucursal : sucursales) {
-            if (!usuarioActualService.pertenece(sucursal.getId())) continue;
-            responses.add(convertirSucursalAResponse(sucursal));
-        }
-        return responses;
+        return sucursales.stream().map(this::convertirSucursalAResponse).toList();
     }
 }

@@ -5,6 +5,7 @@ import com.bastard.isnotfound.exception.RecursoNoEncontradoException;
 import com.bastard.isnotfound.model.empresa.Sucursal;
 import com.bastard.isnotfound.model.seguridad.Sesion;
 import com.bastard.isnotfound.model.seguridad.Usuario;
+import com.bastard.isnotfound.repository.empresa.SucursalRepository;
 import com.bastard.isnotfound.repository.seguridad.SesionRepository;
 import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,7 @@ public class UsuarioActualService {
 
     private final UsuarioRepository usuarioRepository;
     private final SesionRepository sesionRepository;
+    private final SucursalRepository sucursalRepository;
 
     public SesionAutenticada obtenerPrincipal() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -62,5 +64,24 @@ public class UsuarioActualService {
 
     public Sucursal obtenerSucursal() {
         return obtenerUsuario().getSucursal();
+    }
+
+    public UUID obtenerEmpresaId() {
+        return obtenerSucursal().getEmpresa().getId();
+    }
+
+    public boolean tieneAutoridad(String codigo) {
+        return obtenerPrincipal().autoridades().stream().anyMatch(autoridad -> codigo.equals(autoridad.getAuthority()));
+    }
+
+    public void validarEmpresa(UUID empresaId) {
+        if (!obtenerEmpresaId().equals(empresaId)) {
+            throw new RecursoNoEncontradoException("Empresa no encontrada");
+        }
+    }
+
+    public Sucursal validarSucursalDeEmpresa(UUID sucursalId) {
+        return sucursalRepository.findByIdAndEmpresaId(sucursalId, obtenerEmpresaId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Sucursal no encontrada con ID: " + sucursalId));
     }
 }

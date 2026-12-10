@@ -74,7 +74,7 @@ public class ProformaService {
             throw new ReglaNegocioException("La fecha de vencimiento no puede ser anterior a hoy");
         }
 
-        Cliente cliente = clienteRepository.findById(request.clienteId())
+        Cliente cliente = clienteRepository.findByIdParaDocumento(request.clienteId())
                 .orElseThrow(
                         () -> new RecursoNoEncontradoException("Cliente no encontrado con ID: " + request.clienteId()));
         if (!Boolean.TRUE.equals(cliente.getEstado())) {
@@ -121,6 +121,7 @@ public class ProformaService {
             DetalleProforma detalle = new DetalleProforma();
             detalle.setProforma(guardada);
             detalle.setProducto(producto);
+            detalle.setCodigoProducto(producto.getCodigoProducto());
             detalle.setCantidad(item.cantidad());
             detalle.setPrecioUnitario(item.precioUnitario());
             detalle.setDescuento(imp.base().descuento());
@@ -245,7 +246,7 @@ public class ProformaService {
         return new DetalleProformaResponse(
                 d.getId(),
                 d.getProducto().getId(),
-                d.getProducto().getCodigoProducto(),
+                d.getCodigoProducto() != null ? d.getCodigoProducto() : d.getProducto().getCodigoProducto(),
                 d.getProducto().getNombre(),
                 d.getProducto().getUnidadMedida().getNombre(),
                 d.getCantidad(),

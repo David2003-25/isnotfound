@@ -5,9 +5,11 @@ import com.bastard.isnotfound.dto.ventas.request.CrearClienteRequest;
 import com.bastard.isnotfound.dto.ventas.response.ClienteResponse;
 import com.bastard.isnotfound.exception.RecursoDuplicadoException;
 import com.bastard.isnotfound.exception.RecursoNoEncontradoException;
+import com.bastard.isnotfound.exception.ReglaNegocioException;
 import com.bastard.isnotfound.model.ventas.Cliente;
 import com.bastard.isnotfound.repository.ventas.ClienteRepository;
 import com.bastard.isnotfound.service.auditoria.AuditoriaService;
+import com.bastard.isnotfound.service.comun.IdentificadoresComerciales;
 
 import lombok.RequiredArgsConstructor;
 
@@ -31,8 +33,7 @@ public class ClienteService {
         String ruc = request.ruc().trim();
 
         if (clienteRepository.existsByRuc(ruc)) {
-            throw new RecursoDuplicadoException(
-                    "Ya existe un cliente registrado con el RUC: " + ruc);
+            throw new RecursoDuplicadoException(mensajeRucDuplicado(ruc));
         }
 
         Cliente cliente = new Cliente();
@@ -48,7 +49,8 @@ public class ClienteService {
         cliente.setDireccion(request.direccion());
         cliente.setEstado(true);
 
-        Cliente guardado = clienteRepository.save(cliente);
+        Cliente guardado = IdentificadoresComerciales.guardar(
+                () -> clienteRepository.saveAndFlush(cliente), mensajeRucDuplicado(ruc));
 
         auditoriaService.registrarEvento(
                 "VENTAS",
@@ -65,9 +67,21 @@ public class ClienteService {
     public ClienteResponse actualizarCliente(
             ActualizarClienteRequest request) {
 
-        Cliente cliente = clienteRepository.findById(request.id())
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Cliente no encontrado con ID: " + request.id()));
+        Cliente cliente = bloquearCliente(request.id());
+        String rucAnterior = cliente.getRuc();
+        if (request.ruc() != null) {
+            String ruc = request.ruc().trim();
+            if (ruc.isBlank() || !ruc.equals(rucAnterior)) {
+                IdentificadoresComerciales.validarRuc(ruc);
+                if (clienteRepository.tieneDocumentosComerciales(cliente.getId())) {
+                    throw new ReglaNegocioException("No se puede modificar el RUC porque el cliente tiene documentos comerciales asociados.");
+                }
+                if (clienteRepository.existsByRucAndIdNot(ruc, cliente.getId())) {
+                    throw new RecursoDuplicadoException(mensajeRucDuplicado(ruc));
+                }
+                cliente.setRuc(ruc);
+            }
+        }
 
         if (request.razonSocial() != null &&
                 !request.razonSocial().isBlank()) {
@@ -103,7 +117,8 @@ public class ClienteService {
             cliente.setDireccion(request.direccion());
         }
 
-        Cliente guardado = clienteRepository.save(cliente);
+        Cliente guardado = IdentificadoresComerciales.guardar(
+                () -> clienteRepository.saveAndFlush(cliente), mensajeRucDuplicado(cliente.getRuc()));
 
         auditoriaService.registrarEvento(
                 "VENTAS",
@@ -111,6 +126,7 @@ public class ClienteService {
                 "Cliente",
                 guardado.getId().toString(),
                 "Cliente actualizado: " + guardado.getRazonSocial()
+                        + IdentificadoresComerciales.detalleCambio("RUC", rucAnterior, guardado.getRuc())
         );
 
         return convertirClienteAResponse(guardado);
@@ -119,9 +135,7 @@ public class ClienteService {
     @Transactional
     public void desactivarCliente(UUID id) {
 
-        Cliente cliente = clienteRepository.findById(id)
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Cliente no encontrado con ID: " + id));
+        Cliente cliente = bloquearCliente(id);
 
         if (!Boolean.TRUE.equals(cliente.getEstado())) {
             return;
@@ -142,9 +156,7 @@ public class ClienteService {
     @Transactional
     public void reactivarCliente(UUID id) {
 
-        Cliente cliente = clienteRepository.findById(id)
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Cliente no encontrado con ID: " + id));
+        Cliente cliente = bloquearCliente(id);
 
         if (Boolean.TRUE.equals(cliente.getEstado())) {
             return;
@@ -193,6 +205,15 @@ public class ClienteService {
         return convertirListAResponse(
                 clienteRepository.findByRazonSocialContainingIgnoreCase(
                         razonSocial));
+    }
+
+    private Cliente bloquearCliente(UUID id) {
+        return clienteRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Cliente no encontrado con ID: " + id));
+    }
+
+    private String mensajeRucDuplicado(String ruc) {
+        return "Ya existe un cliente registrado con el RUC: " + ruc;
     }
 
     public ClienteResponse convertirClienteAResponse(Cliente cliente) {

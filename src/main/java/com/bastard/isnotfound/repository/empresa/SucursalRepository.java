@@ -17,11 +17,19 @@ public interface SucursalRepository extends JpaRepository<Sucursal, UUID> {
     @Query("SELECT s FROM Sucursal s WHERE s.id = :id")
     Optional<Sucursal> findByIdForUpdate(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM Sucursal s WHERE s.id = :id AND s.empresa.id = :empresaId")
+    Optional<Sucursal> findByIdAndEmpresaIdForUpdate(@Param("id") UUID id, @Param("empresaId") UUID empresaId);
+
+    Optional<Sucursal> findByIdAndEmpresaId(UUID id, UUID empresaId);
+
     List<Sucursal> findByEmpresaId(UUID empresaId);
 
     Optional<Sucursal> findByEmpresaIdAndCodigoEstablecimiento(UUID empresaId, String codigoEstablecimiento);
 
-    List<Sucursal> findByEstado(Boolean estado);
+    List<Sucursal> findByEmpresaIdAndEstado(UUID empresaId, Boolean estado);
 
     boolean existsByEmpresaIdAndCodigoEstablecimiento(UUID empresaId, String codigoEstablecimiento);
+
+    boolean existsByEmpresaIdAndCodigoEstablecimientoAndIdNot(UUID empresaId, String codigoEstablecimiento, UUID id);
 }

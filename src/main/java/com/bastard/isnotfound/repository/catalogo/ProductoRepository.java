@@ -27,6 +27,8 @@ public interface ProductoRepository extends JpaRepository<Producto, UUID> {
 
     boolean existsByCodigoProducto(String codigoProducto);
 
+    boolean existsByCodigoProductoAndIdNot(String codigoProducto, UUID id);
+
     @EntityGraph(attributePaths = {"categoria", "unidadMedida"})
     List<Producto> findByCategoriaId(Integer categoriaId);
 

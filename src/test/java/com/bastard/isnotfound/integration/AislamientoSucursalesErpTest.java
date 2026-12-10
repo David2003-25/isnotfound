@@ -2,6 +2,7 @@ package com.bastard.isnotfound.integration;
 
 import com.bastard.isnotfound.dto.inventario.request.RegistrarAjusteInventarioRequest;
 import com.bastard.isnotfound.dto.logistica.request.RegistrarTrasladoRequest;
+import com.bastard.isnotfound.dto.seguridad.request.ActualizarUsuarioRequest;
 import com.bastard.isnotfound.dto.seguridad.request.CrearUsuarioRequest;
 import com.bastard.isnotfound.dto.seguridad.request.InicioSesionRequest;
 import com.bastard.isnotfound.dto.ventas.request.CrearProformaRequest;
@@ -303,7 +304,7 @@ class AislamientoSucursalesErpTest {
                 assertThat(getJson(tokenA, "/api/notificaciones/misNotificaciones").toString()).contains(titulo);
                 assertThat(getJson(tokenB, "/api/notificaciones/misNotificaciones").toString()).doesNotContain(titulo);
                 assertThat(getJson(tokenA, "/api/auditoria/listar?size=100").toString())
-                                .doesNotContain(usuarioB.getId().toString());
+                                .contains(usuarioB.getId().toString());
                 mvc.perform(get("/api/venta/buscar/" + vb.get("id").asText()).header("Authorization",
                                 "Bearer " + tokenA))
                                 .andExpect(status().isNotFound());
@@ -337,37 +338,74 @@ class AislamientoSucursalesErpTest {
         }
 
         @Test
-        void almacenAjenoNoEsVisibleNiModificable() throws Exception {
+        void administracionEmpresarialDeAlmacenesMantieneElInventarioLocal() throws Exception {
                 assertThat(getJson(tokenA, "/api/almacen/listarTodo").toString()).contains(almacenA.getId().toString())
                                 .doesNotContain(almacenB.getId().toString());
+                assertThat(getJson(tokenA, "/api/almacen/administracion").toString())
+                                .contains(almacenA.getId().toString(), almacenB.getId().toString());
+                assertThat(getJson(tokenA, "/api/almacen/administracion/" + almacenB.getId()).get("sucursalId").asText())
+                                .isEqualTo(b.getId().toString());
                 assertThat(getJson(tokenA, "/api/inventario/stock/producto/" + producto.getId()).toString())
                                 .doesNotContain(almacenB.getId().toString());
-                mvc.perform(
-                                get("/api/inventario/stock/almacen/" + almacenB.getId()).header("Authorization",
-                                                "Bearer " + tokenA))
+                mvc.perform(get("/api/inventario/stock/almacen/" + almacenB.getId())
+                                .header("Authorization", "Bearer " + tokenA))
                                 .andExpect(status().isNotFound());
-                mvc.perform(patch("/api/almacen/desactivar/" + almacenB.getId()).header("Authorization",
-                                "Bearer " + tokenA))
+                mvc.perform(post("/api/inventario/ajuste").header("Authorization", "Bearer " + tokenA)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json.writeValueAsString(new RegistrarAjusteInventarioRequest(almacenB.getId(),
+                                                producto.getId(), "EN", BigDecimal.ONE, "Ajuste remoto", "Aislamiento"))))
                                 .andExpect(status().isNotFound());
+                stock(tokenB, "100", "0", "100");
+
+                Almacen vacio = almacen(b, "VACIO");
+                Almacen enRevision = almacen(b, "REVISION");
+                ProductoAlmacen stockEnRevision = new ProductoAlmacen();
+                stockEnRevision.setAlmacen(enRevision);
+                stockEnRevision.setProducto(producto);
+                stockEnRevision.setStockFisico(BigDecimal.ONE);
+                stockEnRevision.setStockRevision(BigDecimal.ONE);
+                em.persist(stockEnRevision);
+                mvc.perform(patch("/api/almacen/desactivar/" + vacio.getId()).header("Authorization", "Bearer " + tokenA))
+                                .andExpect(status().isNoContent());
+                assertThat(getJson(tokenA, "/api/almacen/administracion/" + vacio.getId()).get("estado").asBoolean())
+                                .isFalse();
+                mvc.perform(patch("/api/almacen/desactivar/" + almacenB.getId())
+                                .header("Authorization", "Bearer " + tokenA))
+                                .andExpect(status().isBadRequest())
+                                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("stock")));
+                mvc.perform(patch("/api/almacen/desactivar/" + enRevision.getId())
+                                .header("Authorization", "Bearer " + tokenA))
+                                .andExpect(status().isBadRequest())
+                                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("revisión")));
         }
 
         @Test
-        void usuariosSeAsignanAutomaticamenteYNoPuedenAdministrarOtraSucursal() throws Exception {
-                var request = new CrearUsuarioRequest(null, "Local", "Prueba",
-                                "local." + UUID.randomUUID() + "@test.com",
-                                "ClaveSegura123!", admin.getRol().getId());
+        void usuariosSePuedenCrearConsultarYEditarEnLaEmpresa() throws Exception {
+                var local = new CrearUsuarioRequest(null, "Local", "Prueba",
+                                "local." + UUID.randomUUID() + "@test.com", password, admin.getRol().getId());
                 mvc.perform(post("/api/usuario/registrar").header("Authorization", "Bearer " + tokenA)
-                                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
+                                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(local)))
                                 .andExpect(status().isCreated())
                                 .andExpect(jsonPath("$.sucursalId").value(a.getId().toString()));
-                assertThat(getJson(tokenA, "/api/usuario/listarTodo").toString())
-                                .doesNotContain(usuarioB.getId().toString());
-                mvc.perform(get("/api/usuario/buscar/" + usuarioB.getId()).header("Authorization", "Bearer " + tokenA))
-                                .andExpect(status().isNotFound());
-                var malicioso = new CrearUsuarioRequest(b.getId(), "Ajeno", "Prueba",
-                                "ajeno." + UUID.randomUUID() + "@test.com", "ClaveSegura123!", admin.getRol().getId());
+
+                var remoto = new CrearUsuarioRequest(b.getId(), "Remoto", "Prueba",
+                                "remoto." + UUID.randomUUID() + "@test.com", password, admin.getRol().getId());
                 mvc.perform(post("/api/usuario/registrar").header("Authorization", "Bearer " + tokenA)
-                                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(malicioso)))
-                                .andExpect(status().isNotFound());
+                                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(remoto)))
+                                .andExpect(status().isCreated())
+                                .andExpect(jsonPath("$.sucursalId").value(b.getId().toString()));
+                login(remoto.correo(), b.getId());
+                assertThat(getJson(tokenA, "/api/usuario/listarTodo").toString())
+                                .contains(usuarioB.getId().toString());
+                assertThat(getJson(tokenA, "/api/usuario/buscar/" + usuarioB.getId()).get("sucursalId").asText())
+                                .isEqualTo(b.getId().toString());
+
+                mvc.perform(patch("/api/usuario/actualizar").header("Authorization", "Bearer " + tokenA)
+                                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                                        new ActualizarUsuarioRequest(usuarioB.getId(), "Editado", null, null, null, null))))
+                                .andExpect(status().isNoContent());
+                JsonNode actualizado = getJson(tokenA, "/api/usuario/buscar/" + usuarioB.getId());
+                assertThat(actualizado.get("nombre").asText()).isEqualTo("Editado");
+                assertThat(actualizado.get("sucursalId").asText()).isEqualTo(b.getId().toString());
         }
 }

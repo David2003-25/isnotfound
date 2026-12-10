@@ -8,7 +8,7 @@ import java.util.UUID;
 public record CrearAlmacenRequest(
         UUID sucursalId,
         UUID responsableId,
-        @NotBlank @Size(max = 10) String codigo,
+        @NotBlank @Size(max = 8) String codigo,
         @Size(max = 255) String ubicacion,
         @Size(max = 6) String ubigeo,
         @Size(max = 50) String departamento,

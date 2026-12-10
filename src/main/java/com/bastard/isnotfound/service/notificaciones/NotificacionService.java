@@ -12,6 +12,7 @@ import com.bastard.isnotfound.model.seguridad.Usuario;
 import com.bastard.isnotfound.repository.notificaciones.NotificacionRepository;
 import com.bastard.isnotfound.repository.notificaciones.NotificacionUsuarioRepository;
 import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
+import com.bastard.isnotfound.service.seguridad.PoliticaPrivilegiosService;
 import com.bastard.isnotfound.service.seguridad.UsuarioActualService;
 import com.bastard.isnotfound.service.tiempo.FechaPeruService;
 
@@ -33,6 +34,7 @@ public class NotificacionService {
     private final UsuarioRepository usuarioRepository;
     private final UsuarioActualService usuarioActualService;
     private final FechaPeruService fechaPeruService;
+    private final PoliticaPrivilegiosService privilegios;
 
     public static boolean estaBajo(boolean activo, BigDecimal disponible, BigDecimal minimo) {
         if (!activo) {
@@ -45,8 +47,8 @@ public class NotificacionService {
 
     @Transactional
     public NotificacionResponse emitirNotificacion(EmitirNotificacionRequest request) {
-        Usuario actor = usuarioActualService.obtenerUsuario();
-        if (!Boolean.TRUE.equals(actor.getRol().getEsAdministrador())) {
+        Usuario actor = privilegios.bloquearEmpresa("USUARIOS");
+        if (!privilegios.esAdministradorEfectivo(actor, privilegios.obtenerCatalogo())) {
             throw new AccessDeniedException("Solo el administrador puede emitir notificaciones manuales");
         }
         return crearNotificacionInterna(request, true);

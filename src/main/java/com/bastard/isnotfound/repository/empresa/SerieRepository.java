@@ -17,6 +17,11 @@ public interface SerieRepository extends JpaRepository<Serie, UUID> {
     @Query("SELECT s FROM Serie s WHERE s.id = :id")
     Optional<Serie> findByIdForUpdate(@Param("id") UUID id);
 
+    @Query("SELECT s.sucursal.id FROM Serie s WHERE s.id = :serieId AND s.sucursal.empresa.id = :empresaId")
+    Optional<UUID> findSucursalIdBySerieIdAndEmpresaId(@Param("serieId") UUID serieId, @Param("empresaId") UUID empresaId);
+
+    Optional<Serie> findByIdAndSucursalEmpresaId(UUID id, UUID empresaId);
+
     Optional<Serie> findBySucursalIdAndTipoDocumentoAndSerie(UUID sucursalId, String tipoDocumento, String serie);
 
     List<Serie> findBySucursalId(UUID sucursalId);
