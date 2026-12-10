@@ -55,10 +55,8 @@ public class AuditoriaController {
         if (desde != null && hasta != null && desde.isAfter(hasta)) {
             throw new ReglaNegocioException("La fecha desde no puede ser posterior a hasta");
         }
-        UUID sucursalId = usuarioActualService.obtenerSucursalId();
         Specification<AuditoriaEvento> filtros = (root, query, cb) -> {
             List<Predicate> condiciones = new ArrayList<>();
-            condiciones.add(cb.equal(root.get("sucursal").get("id"), sucursalId));
             if (usuarioId != null) condiciones.add(cb.equal(root.get("usuario").get("id"), usuarioId));
             if (modulo != null && !modulo.isBlank()) condiciones.add(cb.equal(cb.upper(root.get("modulo")), modulo.trim().toUpperCase(java.util.Locale.ROOT)));
             if (accion != null && !accion.isBlank()) condiciones.add(cb.equal(cb.upper(root.get("accion")), accion.trim().toUpperCase(java.util.Locale.ROOT)));
@@ -69,7 +67,8 @@ public class AuditoriaController {
             return cb.and(condiciones.toArray(Predicate[]::new));
         };
         int safeSize = Math.min(Math.max(size, 1), 100);
-        Page<AuditoriaEvento> eventos = auditoriaEventoRepository.findAll(filtros,
+        var alcance = AuditoriaEventoRepository.deEmpresa(usuarioActualService.obtenerEmpresaId());
+        Page<AuditoriaEvento> eventos = auditoriaEventoRepository.findAll(alcance.and(filtros),
                 PageRequest.of(Math.max(page, 0), safeSize, Sort.by(Sort.Direction.DESC, "fecha", "idAuditoria")));
 
         Page<AuditoriaEventoResponse> dtoPage = eventos.map(e -> new AuditoriaEventoResponse(

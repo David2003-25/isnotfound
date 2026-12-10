@@ -1,5 +1,6 @@
 package com.bastard.isnotfound.repository.seguridad;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,7 +20,8 @@ public interface RolRepository extends JpaRepository<Rol, UUID> {
 
     Optional<Rol> findByNombre(String nombre);
 
-    Optional<Rol> findFirstByEsAdministradorTrue();
+    @Query("SELECT DISTINCT r FROM Rol r LEFT JOIN FETCH r.modulos")
+    List<Rol> findAllConModulos();
 
     boolean existsByNombre(String nombre);
 }

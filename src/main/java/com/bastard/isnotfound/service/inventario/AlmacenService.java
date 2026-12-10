@@ -14,7 +14,10 @@ import com.bastard.isnotfound.repository.inventario.AlmacenRepository;
 import com.bastard.isnotfound.repository.inventario.ProductoAlmacenRepository;
 import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
 import com.bastard.isnotfound.service.auditoria.AuditoriaService;
+import com.bastard.isnotfound.service.comun.IdentificadoresComerciales;
 
+import com.bastard.isnotfound.service.seguridad.PoliticaPrivilegiosService;
+import com.bastard.isnotfound.service.seguridad.UsuarioActualService;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.stereotype.Service;
@@ -32,36 +35,31 @@ public class AlmacenService {
     private final SucursalRepository sucursalRepository;
     private final UsuarioRepository usuarioRepository;
     private final ProductoAlmacenRepository productoAlmacenRepository;
-    private final com.bastard.isnotfound.service.seguridad.UsuarioActualService usuarioActualService;
+    private final UsuarioActualService usuarioActualService;
     private final AuditoriaService auditoriaService;
+    private final PoliticaPrivilegiosService privilegios;
 
     @Transactional
     public AlmacenResponse registrarAlmacen(CrearAlmacenRequest request) {
-        if (request.sucursalId() != null) usuarioActualService.validarSucursal(request.sucursalId());
-
-        String codigo = request.codigo().trim().toUpperCase();
-
-        Sucursal sucursal = sucursalRepository
-                .findByIdForUpdate(usuarioActualService.obtenerSucursalId())
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Sucursal no encontrada con ID: " + request.sucursalId()));
+        Usuario actor = privilegios.bloquearEmpresa("EMPRESA");
+        UUID sucursalId = request.sucursalId() != null ? request.sucursalId() : actor.getSucursal().getId();
+        Sucursal sucursal = bloquearSucursal(sucursalId, actor.getSucursal().getEmpresa().getId());
+        String codigo = IdentificadoresComerciales.normalizarCodigo(request.codigo());
 
         if (!Boolean.TRUE.equals(sucursal.getEstado())) {
             throw new ReglaNegocioException(
                     "No se puede registrar un almacén en una sucursal inactiva");
         }
 
-        if (almacenRepository.existsBySucursalIdAndCodigo(
-                usuarioActualService.obtenerSucursalId(), codigo)) {
+        if (almacenRepository.existsBySucursalIdAndCodigo(sucursalId, codigo)) {
 
-            throw new RecursoDuplicadoException(
-                    "Ya existe un almacén con el código: " + codigo + " en esta sucursal");
+            throw new RecursoDuplicadoException(mensajeCodigoDuplicado(codigo));
         }
 
         Usuario responsable = null;
 
         if (request.responsableId() != null) {
-            responsable = obtenerResponsableActivo(request.responsableId());
+            responsable = obtenerResponsableActivo(request.responsableId(), sucursalId);
         }
 
         Almacen almacen = new Almacen();
@@ -76,7 +74,8 @@ public class AlmacenService {
         almacen.setDistrito(request.distrito());
         almacen.setEstado(true);
 
-        Almacen guardado = almacenRepository.save(almacen);
+        Almacen guardado = IdentificadoresComerciales.guardar(
+                () -> almacenRepository.saveAndFlush(almacen), mensajeCodigoDuplicado(codigo));
 
         auditoriaService.registrarEvento(
                 "EMPRESA",
@@ -91,14 +90,21 @@ public class AlmacenService {
 
     @Transactional
     public AlmacenResponse actualizarAlmacen(ActualizarAlmacenRequest request) {
-
-        Almacen almacen = almacenRepository
-                .findByIdForUpdate(request.id()).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Almacén no encontrado con ID: " + request.id()));
+        privilegios.bloquearEmpresa("EMPRESA");
+        Almacen almacen = bloquearAlmacenAdministrativo(request.id());
+        String codigoAnterior = almacen.getCodigo();
+        if (request.codigo() != null) {
+            String codigo = IdentificadoresComerciales.normalizarCodigo(request.codigo());
+            if (!codigo.equals(codigoAnterior) && almacenRepository.existsBySucursalIdAndCodigoAndIdNot(
+                    almacen.getSucursal().getId(), codigo, almacen.getId())) {
+                throw new RecursoDuplicadoException(mensajeCodigoDuplicado(codigo));
+            }
+            almacen.setCodigo(codigo);
+        }
 
         if (request.responsableId() != null) {
             almacen.setResponsable(
-                    obtenerResponsableActivo(request.responsableId()));
+                    obtenerResponsableActivo(request.responsableId(), almacen.getSucursal().getId()));
         }
 
         if (request.ubicacion() != null) {
@@ -121,7 +127,8 @@ public class AlmacenService {
             almacen.setDistrito(request.distrito());
         }
 
-        Almacen guardado = almacenRepository.save(almacen);
+        Almacen guardado = IdentificadoresComerciales.guardar(
+                () -> almacenRepository.saveAndFlush(almacen), mensajeCodigoDuplicado(almacen.getCodigo()));
 
         auditoriaService.registrarEvento(
                 "EMPRESA",
@@ -129,6 +136,7 @@ public class AlmacenService {
                 "Almacen",
                 guardado.getId().toString(),
                 "Almacén actualizado: " + guardado.getCodigo()
+                        + IdentificadoresComerciales.detalleCambio("código", codigoAnterior, guardado.getCodigo())
         );
 
         return convertirAlmacenAResponse(guardado);
@@ -136,9 +144,8 @@ public class AlmacenService {
 
     @Transactional
     public void desactivarAlmacen(UUID id) {
-
-        Almacen almacen = almacenRepository.findByIdForUpdate(id).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Almacén no encontrado con ID: " + id));
+        privilegios.bloquearEmpresa("EMPRESA");
+        Almacen almacen = bloquearAlmacenAdministrativo(id);
 
         if (!Boolean.TRUE.equals(almacen.getEstado())) {
             return;
@@ -163,17 +170,12 @@ public class AlmacenService {
 
     @Transactional
     public void reactivarAlmacen(UUID id) {
-
-        Almacen referencia = almacenRepository.findById(id).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Almacén no encontrado con ID: " + id));
-
-        Sucursal sucursal = sucursalRepository
-                .findByIdForUpdate(referencia.getSucursal().getId())
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Sucursal del almacén no encontrada"));
-
-        Almacen almacen = almacenRepository.findByIdForUpdate(id).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Almacén no encontrado con ID: " + id));
+        privilegios.bloquearEmpresa("EMPRESA");
+        UUID empresaId = usuarioActualService.obtenerEmpresaId();
+        UUID sucursalId = almacenRepository.findSucursalIdByAlmacenIdAndEmpresaId(id, empresaId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Almacén no encontrado con ID: " + id));
+        Sucursal sucursal = bloquearSucursal(sucursalId, empresaId);
+        Almacen almacen = bloquearAlmacenAdministrativo(id);
 
         if (Boolean.TRUE.equals(almacen.getEstado())) {
             return;
@@ -217,7 +219,7 @@ public class AlmacenService {
     public List<AlmacenResponse> listarPorEstado(Boolean estado) {
 
         return convertirListAResponse(
-                almacenRepository.findByEstado(estado).stream().filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).toList());
+                almacenRepository.findBySucursalIdAndEstado(usuarioActualService.obtenerSucursalId(), estado));
     }
 
     @Transactional(readOnly = true)
@@ -227,9 +229,44 @@ public class AlmacenService {
                 almacenRepository.findBySucursalId(usuarioActualService.obtenerSucursalId()));
     }
 
-    private Usuario obtenerResponsableActivo(UUID id) {
+    @Transactional(readOnly = true)
+    public List<AlmacenResponse> listarAdministrativos(UUID sucursalId, Boolean estado) {
+        List<Almacen> almacenes;
+        if (sucursalId == null) {
+            almacenes = almacenRepository.findBySucursalEmpresaId(usuarioActualService.obtenerEmpresaId());
+        } else {
+            usuarioActualService.validarSucursalDeEmpresa(sucursalId);
+            almacenes = almacenRepository.findBySucursalId(sucursalId);
+        }
+        return almacenes.stream()
+                .filter(almacen -> estado == null || estado.equals(almacen.getEstado()))
+                .map(this::convertirAlmacenAResponse)
+                .toList();
+    }
 
-        Usuario usuario = usuarioRepository.findById(id)
+    @Transactional(readOnly = true)
+    public AlmacenResponse obtenerAdministrativo(UUID id) {
+        return almacenRepository.findByIdAndSucursalEmpresaId(id, usuarioActualService.obtenerEmpresaId())
+                .map(this::convertirAlmacenAResponse)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Almacén no encontrado con ID: " + id));
+    }
+
+    private Almacen bloquearAlmacenAdministrativo(UUID id) {
+        return almacenRepository.findByIdAndSucursalEmpresaIdForUpdate(id, usuarioActualService.obtenerEmpresaId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Almacén no encontrado con ID: " + id));
+    }
+
+    private Sucursal bloquearSucursal(UUID sucursalId, UUID empresaId) {
+        return sucursalRepository.findByIdAndEmpresaIdForUpdate(sucursalId, empresaId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Sucursal no encontrada con ID: " + sucursalId));
+    }
+
+    private String mensajeCodigoDuplicado(String codigo) {
+        return "Ya existe un almacén con el código: " + codigo + " en esta sucursal";
+    }
+
+    private Usuario obtenerResponsableActivo(UUID id, UUID sucursalId) {
+        Usuario usuario = usuarioRepository.findByIdAndSucursalId(id, sucursalId)
                 .orElseThrow(() -> new RecursoNoEncontradoException(
                         "Usuario responsable no encontrado con ID: " + id));
 
@@ -238,7 +275,6 @@ public class AlmacenService {
                     "El usuario responsable se encuentra inactivo");
         }
 
-        usuarioActualService.validarSucursal(usuario.getSucursal().getId());
         return usuario;
     }
 

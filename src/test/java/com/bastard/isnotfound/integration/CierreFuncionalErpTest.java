@@ -633,22 +633,56 @@ class CierreFuncionalErpTest {
                 verificarStocks(token, prodId, "740", "131", "0", "609");
 
                 // Los datos históricos de factura no cambian al editar maestros.
+                String rutaKardex = "/api/inventario/kardex?productoId=" + prodId;
+                List<String> movimientosAntes = leer(token, rutaKardex).findValuesAsText("id");
+                String rutaPresentaciones = "/api/producto/" + prodId + "/presentaciones";
+                postJson("/api/producto/presentaciones/registrar", token,
+                                Map.of("productoId", prodId, "nombre", "Caja histórica", "cantidadPresentacion", 6), 201);
+                JsonNode presentacionesAntes = leer(token, rutaPresentaciones);
+                String rutaAsociaciones = "/api/producto-proveedor/listarPorProducto/" + prodId;
+                JsonNode asociacionesAntes = leer(token, rutaAsociaciones);
+                patchJson("/api/cliente/actualizar", token, Map.of("id", clienteId, "ruc", "20999999900"), 400);
+                patchJson("/api/proveedor/actualizar", token, Map.of("id", provId, "numeroDocumento", "20999999900"), 400);
                 mockMvc.perform(patch("/api/cliente/actualizar").header("Authorization", "Bearer " + token)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(new ActualizarClienteRequest(clienteId,
                                                 "Cliente Cierre Actualizado", null, null, null, null, null, null,
-                                                "Nueva dirección"))))
+                                                "Nueva dirección", null))))
                                 .andExpect(status().isNoContent());
                 mockMvc.perform(patch("/api/producto/actualizar").header("Authorization", "Bearer " + token)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(new ActualizarProductoRequest(prodId,
-                                                null, null, "Producto Cierre Actualizado", null, null, null, null))))
-                                .andExpect(status().isOk());
-                JsonNode facturaDespues = leer(token, "/api/comprobante/buscar/" + facturaId);
-                for (String campo : List.of("receptorRuc", "receptorRazonSocial", "receptorDireccion", "importeTotal",
-                                "numeroCompleto", "detalles")) {
-                        assertThat(facturaDespues.get(campo)).as("Snapshot factura: " + campo)
-                                        .isEqualTo(facturaNode.get(campo));
+                                                null, null, "Producto Cierre Actualizado", null, null, null, null, "cie0002"))))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.id").value(prodId.toString()))
+                                .andExpect(jsonPath("$.codigoProducto").value("CIE0002"));
+                patchJson("/api/almacen/actualizar", token, Map.of("id", alm1Id, "codigo", "almcienv"), 204);
+                verificarStocks(token, prodId, "740", "131", "0", "609");
+                assertThat(leer(token, rutaKardex).findValuesAsText("id")).containsExactlyInAnyOrderElementsOf(movimientosAntes);
+                assertThat(leer(token, rutaPresentaciones)).isEqualTo(presentacionesAntes);
+                JsonNode asociacionesDespues = leer(token, rutaAsociaciones);
+                assertThat(asociacionesDespues).hasSize(asociacionesAntes.size());
+                for (String campo : List.of("id", "productoId", "proveedorId", "precioReferencial", "codigoProveedor")) {
+                        assertThat(asociacionesDespues.get(0).path(campo)).isEqualTo(asociacionesAntes.get(0).path(campo));
+                }
+                assertThat(leer(token, "/api/almacen/buscar/" + alm1Id).path("codigo").asText()).isEqualTo("ALMCIENV");
+
+                String codigoEstablecimiento = sucursalRepository.findById(sucursalId).orElseThrow().getCodigoEstablecimiento();
+                patchJson("/api/sucursal/actualizar", token, Map.of("id", sucursalId, "codigoEstablecimiento", "0099"), 204);
+                try {
+                        JsonNode facturaDespues = leer(token, "/api/comprobante/buscar/" + facturaId);
+                        for (String campo : List.of("receptorRuc", "receptorRazonSocial", "receptorDireccion", "importeTotal",
+                                        "numeroCompleto", "detalles")) {
+                                assertThat(facturaDespues.get(campo)).as("Snapshot factura: " + campo)
+                                                .isEqualTo(facturaNode.get(campo));
+                        }
+                        assertThat(leerPdf(token, "/api/comprobante/" + facturaId + "/pdf")).isEqualTo(textoPdf(facturaPdf));
+                        assertThat(leerPdf(token, "/api/gre/" + greId + "/pdf")).isEqualTo(textoPdf(grePdf));
+                        assertThat(leerPdf(token, "/api/proforma/" + proformaId + "/pdf"))
+                                        .contains("CIE00001").doesNotContain("CIE0002");
+                } finally {
+                        patchJson("/api/sucursal/actualizar", token,
+                                        Map.of("id", sucursalId, "codigoEstablecimiento", codigoEstablecimiento), 204);
                 }
         }
 
@@ -720,6 +754,17 @@ class CierreFuncionalErpTest {
         private JsonNode leer(String token, String ruta) throws Exception {
                 return objectMapper.readTree(mockMvc.perform(get(ruta).header("Authorization", "Bearer " + token))
                                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        }
+
+        private String leerPdf(String token, String ruta) throws Exception {
+                return textoPdf(mockMvc.perform(get(ruta).header("Authorization", "Bearer " + token))
+                                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        }
+
+        private void patchJson(String ruta, String token, Object cuerpo, int esperado) throws Exception {
+                mockMvc.perform(patch(ruta).header("Authorization", "Bearer " + token)
+                                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(cuerpo)))
+                                .andExpect(status().is(esperado));
         }
 
         private long correlativo(UUID serieId) {

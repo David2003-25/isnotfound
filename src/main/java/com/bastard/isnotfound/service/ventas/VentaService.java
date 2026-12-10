@@ -88,7 +88,7 @@ public class VentaService {
         }
         UUID sucursalId = usuario.getSucursal().getId();
 
-        Cliente cliente = clienteRepository.findById(request.clienteId())
+        Cliente cliente = clienteRepository.findByIdParaDocumento(request.clienteId())
                 .orElseThrow(() -> new RecursoNoEncontradoException(
                         "Cliente no encontrado con ID: " + request.clienteId()));
         if (!Boolean.TRUE.equals(cliente.getEstado())) {

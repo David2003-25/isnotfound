@@ -35,6 +35,10 @@ public class DetalleProforma implements Serializable {
     @JoinColumn(name = "producto_id", nullable = false)
     private Producto producto;
 
+    @Size(max = 8)
+    @Column(name = "codigo_producto", length = 8)
+    private String codigoProducto;
+
     @NotNull
     @DecimalMin("0.001")
     @Column(name = "cantidad", precision = 18, scale = 3, nullable = false)

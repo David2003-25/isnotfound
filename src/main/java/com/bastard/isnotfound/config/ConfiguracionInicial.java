@@ -2,6 +2,11 @@ package com.bastard.isnotfound.config;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
@@ -23,9 +28,11 @@ import com.bastard.isnotfound.repository.empresa.SucursalRepository;
 import com.bastard.isnotfound.repository.seguridad.ModuloRepository;
 import com.bastard.isnotfound.repository.seguridad.RolRepository;
 import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
+import com.bastard.isnotfound.service.seguridad.PoliticaPrivilegiosService;
 import com.bastard.isnotfound.service.tiempo.FechaPeruService;
 
 @Configuration
+@Slf4j
 public class ConfiguracionInicial {
 
     @Bean
@@ -40,6 +47,7 @@ public class ConfiguracionInicial {
             PasswordEncoder passwordEncoder,
             TransactionTemplate transactionTemplate,
             FechaPeruService fechaPeruService,
+            PoliticaPrivilegiosService privilegios,
             @Value("${BOOTSTRAP_EMPRESA_RUC:${inicial.empresa.ruc:}}") String ruc,
             @Value("${BOOTSTRAP_EMPRESA_RAZON_SOCIAL:${inicial.empresa.razon-social:}}") String razonSocial,
             @Value("${BOOTSTRAP_ADMIN_CORREO:${inicial.admin.correo:}}") String correo,
@@ -70,16 +78,14 @@ public class ConfiguracionInicial {
                         { "NOTIFICACIONES", "Notificaciones" }
                 };
 
-                var modulos = Arrays.stream(datosModulos)
-                        .map(datos -> moduloRepository
-                                .findByCodigo(datos[0])
-                                .orElseGet(() -> {
-                                    Modulo modulo = new Modulo();
-                                    modulo.setCodigo(datos[0]);
-                                    modulo.setNombre(datos[1]);
-                                    return moduloRepository.save(modulo);
-                                }))
-                        .toList();
+                for (String[] datos : datosModulos) {
+                    moduloRepository.findByCodigo(datos[0]).orElseGet(() -> {
+                        Modulo modulo = new Modulo();
+                        modulo.setCodigo(datos[0]);
+                        modulo.setNombre(datos[1]);
+                        return moduloRepository.save(modulo);
+                    });
+                }
 
                 // 2. Recuperar o crear empresa inicial (sin sobreescribir existente)
                 Empresa empresa = empresaRepository.findAll().stream().findFirst().orElse(null);
@@ -95,54 +101,39 @@ public class ConfiguracionInicial {
                     empresa = empresaRepository.save(nueva);
                 }
 
-                // 3. Sucursal principal idempotente
-                Empresa empresaFinal = empresa;
-                Sucursal sucursal = sucursalRepository
-                        .findByEmpresaIdAndCodigoEstablecimiento(empresaFinal.getId(), "0000")
-                        .orElseGet(() -> sucursalRepository.findAll().stream().findFirst().orElseGet(() -> {
-                            Sucursal nueva = new Sucursal();
-                            nueva.setEmpresa(empresaFinal);
-                            nueva.setCodigoEstablecimiento("0000");
-                            nueva.setNombre("Sucursal Principal");
-                            return sucursalRepository.save(nueva);
-                        }));
-
-                // 4. Rol administrador estable idempotente
-                Rol rol = rolRepository.findFirstByEsAdministradorTrue()
-                        .or(() -> rolRepository.findByNombre("ADMINISTRADOR"))
-                        .orElseGet(() -> {
-                            Rol nuevo = new Rol();
-                            nuevo.setNombre("ADMINISTRADOR");
-                            nuevo.setEsAdministrador(true);
-                            nuevo.setModulos(new HashSet<>(modulos));
-                            return rolRepository.save(nuevo);
-                        });
-                if (!Boolean.TRUE.equals(rol.getEsAdministrador())) {
-                    rol.setEsAdministrador(true);
-                    rol.setModulos(new HashSet<>(modulos));
-                    rol = rolRepository.save(rol);
-                }
-
-                // 5. Usuario administrador inicial (sin resetear hash si ya existe algún
-                // administrador)
+                UUID empresaId = empresa.getId();
                 if (usuarioRepository.count() == 0) {
                     if (isBlank(correo) || isBlank(password)) {
                         throw new IllegalStateException(
                                 "No existen usuarios: debe definir BOOTSTRAP_ADMIN_CORREO y BOOTSTRAP_ADMIN_PASSWORD");
                     }
+
+                    Set<Modulo> modulos = new HashSet<>(moduloRepository.findAll());
+                    Set<UUID> catalogo = modulos.stream().map(Modulo::getId).collect(Collectors.toSet());
+                    Rol rol = rolRepository.findAllConModulos().stream()
+                            .filter(candidato -> privilegios.tieneTodosLosModulos(candidato.getModulos(), catalogo))
+                            .findFirst().orElseGet(() -> crearRolInicial(rolRepository, modulos));
+
                     Usuario usuario = new Usuario();
                     usuario.setNombre("Administrador");
                     usuario.setApellido("Sistema");
                     usuario.setCorreo(correo.trim().toLowerCase());
                     usuario.setPasswordHash(passwordEncoder.encode(password));
-                    usuario.setSucursal(sucursal);
+                    usuario.setSucursal(obtenerSucursalInicial(empresa, sucursalRepository));
                     usuario.setRol(rol);
                     usuario.setEstado(true);
                     usuarioRepository.save(usuario);
+                } else if (!privilegios.existeAdministradorEfectivo(empresaId, privilegios.obtenerCatalogo())) {
+                    log.warn("La empresa carece de un administrador efectivo en una sucursal activa. "
+                            + "Verifique el catálogo y aplique el procedimiento de recuperación autorizado antes del despliegue.");
                 }
 
-                // Series de fixture exclusivamente en pruebas; nunca crear series operativas automáticamente.
-                if (!Arrays.asList(environment.getActiveProfiles()).stream().anyMatch(p -> p.equals("test") || p.equals("test-h2"))) return;
+                // Series de fixture exclusivamente en pruebas.
+                if (!environment.matchesProfiles("test", "test-h2")) {
+                    return;
+                }
+                Sucursal sucursal = sucursalRepository.findByEmpresaIdAndCodigoEstablecimiento(empresaId, "0000")
+                        .orElseGet(() -> sucursalRepository.findByEmpresaId(empresaId).getFirst());
                 String[][] seriesDefecto = {
                         { "PEDIDO", "P001" },
                         { "COMPRA", "C001" },
@@ -168,6 +159,35 @@ public class ConfiguracionInicial {
                 }
             });
         };
+    }
+
+    private Rol crearRolInicial(RolRepository rolRepository, Set<Modulo> modulos) {
+        String nombre = "ADMINISTRADOR";
+        for (int sufijo = 1; rolRepository.existsByNombre(nombre); sufijo++) {
+            nombre = "ADMINISTRADOR INICIAL " + sufijo;
+        }
+        Rol rol = new Rol();
+        rol.setNombre(nombre);
+        rol.setModulos(modulos);
+        return rolRepository.save(rol);
+    }
+
+    private Sucursal obtenerSucursalInicial(Empresa empresa, SucursalRepository sucursalRepository) {
+        var principal = sucursalRepository.findByEmpresaIdAndCodigoEstablecimiento(empresa.getId(), "0000");
+        if (principal.filter(sucursal -> Boolean.TRUE.equals(sucursal.getEstado())).isPresent()) {
+            return principal.orElseThrow();
+        }
+        return sucursalRepository.findByEmpresaIdAndEstado(empresa.getId(), true).stream().findFirst()
+                .orElseGet(() -> {
+                    if (principal.isPresent()) {
+                        throw new IllegalStateException("No hay una sucursal activa para la cuenta inicial");
+                    }
+                    Sucursal sucursal = new Sucursal();
+                    sucursal.setEmpresa(empresa);
+                    sucursal.setCodigoEstablecimiento("0000");
+                    sucursal.setNombre("Sucursal Principal");
+                    return sucursalRepository.save(sucursal);
+                });
     }
 
     private boolean isBlank(String val) {

@@ -25,7 +25,9 @@ public record ActualizarProductoRequest(
 
         TipoAfectacionIgv tipoAfectacionIgv,
 
-        @DecimalMin("0.0") @Digits(integer = 15, fraction = 3) BigDecimal stockMinimo
+        @DecimalMin("0.0") @Digits(integer = 15, fraction = 3) BigDecimal stockMinimo,
+
+        @Size(max = 8) String codigoProducto
 
 ) {
 }

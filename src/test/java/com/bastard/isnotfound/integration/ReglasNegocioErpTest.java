@@ -300,7 +300,7 @@ class ReglasNegocioErpTest {
                 mockMvc.perform(patch("/api/producto/actualizar").header("Authorization", "Bearer " + adminToken)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(new ActualizarProductoRequest(
-                                                prodId, null, umId2, null, null, null, null, null))))
+                                                prodId, null, umId2, null, null, null, null, null, null))))
                                 .andExpect(status().isBadRequest());
 
                 // R24: Subida de imagen con MIME falso debe rechazarse (400)

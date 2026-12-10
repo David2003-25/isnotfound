@@ -34,3 +34,5 @@ build/
 secret.properties
 /.env
 *.md
+!docs/v7-seguridad-multisucursal.md
+!docs/v7.1-identificadores-comerciales.md

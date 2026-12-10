@@ -14,5 +14,6 @@ public record ActualizarProveedorRequest(
         @Size(max = 20) String telefono,
         @Size(max = 50) String pais,
         @Size(max = 255) String direccion,
-        @Size(max = 100) String contacto
+        @Size(max = 100) String contacto,
+        @Size(max = 25) String numeroDocumento
 ) {}

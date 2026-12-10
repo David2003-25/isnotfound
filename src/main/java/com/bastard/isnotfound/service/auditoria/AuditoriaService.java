@@ -8,6 +8,8 @@ import com.bastard.isnotfound.service.seguridad.UsuarioActualService;
 import com.bastard.isnotfound.service.tiempo.FechaPeruService;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -122,26 +124,35 @@ public class AuditoriaService {
 
     @Transactional(readOnly = true)
     public List<AuditoriaEvento> listarTodos() {
-        return auditoriaEventoRepository.findAll().stream().filter(e -> e.getSucursal() != null && usuarioActualService.pertenece(e.getSucursal().getId())).toList();
+        return auditoriaEventoRepository.findAll(alcanceEmpresa());
     }
 
     @Transactional(readOnly = true)
     public List<AuditoriaEvento> listarPorUsuario(UUID usuarioId) {
-        return auditoriaEventoRepository.findByUsuarioIdOrderByFechaDesc(usuarioId).stream().filter(e -> e.getSucursal() != null && usuarioActualService.pertenece(e.getSucursal().getId())).toList();
+        return listarEventos((root, query, cb) -> cb.equal(root.get("usuario").get("id"), usuarioId));
     }
 
     @Transactional(readOnly = true)
     public List<AuditoriaEvento> listarPorModulo(String modulo) {
-        return auditoriaEventoRepository.findByModuloOrderByFechaDesc(modulo).stream().filter(e -> e.getSucursal() != null && usuarioActualService.pertenece(e.getSucursal().getId())).toList();
+        return listarEventos((root, query, cb) -> cb.equal(root.get("modulo"), modulo));
     }
 
     @Transactional(readOnly = true)
     public List<AuditoriaEvento> listarPorEntidad(String entidad, String entidadId) {
-        return auditoriaEventoRepository.findByEntidadAndEntidadIdOrderByFechaDesc(entidad, entidadId).stream().filter(e -> e.getSucursal() != null && usuarioActualService.pertenece(e.getSucursal().getId())).toList();
+        return listarEventos((root, query, cb) -> cb.and(
+                cb.equal(root.get("entidad"), entidad), cb.equal(root.get("entidadId"), entidadId)));
     }
 
     @Transactional(readOnly = true)
     public List<AuditoriaEvento> listarPorRangoFechas(LocalDateTime inicio, LocalDateTime fin) {
-        return auditoriaEventoRepository.findByFechaBetweenOrderByFechaDesc(inicio, fin).stream().filter(e -> e.getSucursal() != null && usuarioActualService.pertenece(e.getSucursal().getId())).toList();
+        return listarEventos((root, query, cb) -> cb.between(root.get("fecha"), inicio, fin));
+    }
+
+    private List<AuditoriaEvento> listarEventos(Specification<AuditoriaEvento> filtro) {
+        return auditoriaEventoRepository.findAll(alcanceEmpresa().and(filtro), Sort.by(Sort.Direction.DESC, "fecha"));
+    }
+
+    private Specification<AuditoriaEvento> alcanceEmpresa() {
+        return AuditoriaEventoRepository.deEmpresa(usuarioActualService.obtenerEmpresaId());
     }
 }

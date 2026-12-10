@@ -18,6 +18,8 @@ import com.bastard.isnotfound.repository.catalogo.ProductoPresentacionRepository
 import com.bastard.isnotfound.repository.catalogo.ProductoRepository;
 import com.bastard.isnotfound.repository.catalogo.UnidadMedidaRepository;
 import com.bastard.isnotfound.service.auditoria.AuditoriaService;
+import com.bastard.isnotfound.service.comun.IdentificadoresComerciales;
+import com.bastard.isnotfound.repository.ventas.DetalleProformaRepository;
 import com.bastard.isnotfound.service.comun.CalculoImportesService;
 import com.bastard.isnotfound.service.inventario.InventarioService;
 import com.bastard.isnotfound.service.notificaciones.NotificacionService;
@@ -49,12 +51,13 @@ public class ProductoService {
     private final NotificacionService notificacionService;
     private final CalculoImportesService calculoImportesService;
     private final AuditoriaService auditoriaService;
+    private final DetalleProformaRepository detalleProformaRepository;
 
     @Transactional
     public ProductoResponse crearProducto(CrearProductoRequest request) {
-        String codigoProducto = request.codigoProducto().trim().toUpperCase();
+        String codigoProducto = IdentificadoresComerciales.normalizarCodigo(request.codigoProducto());
         if (productoRepository.existsByCodigoProducto(codigoProducto)) {
-            throw new RecursoDuplicadoException("Ya existe un producto con el código: " + codigoProducto);
+            throw new RecursoDuplicadoException(mensajeCodigoDuplicado(codigoProducto));
         }
 
         Categoria categoria = categoriaRepository.findById(request.categoriaId())
@@ -88,7 +91,8 @@ public class ProductoService {
         producto.setTipoAfectacionIgv(request.tipoAfectacionIgv());
         producto.setEstado(true);
 
-        Producto guardado = productoRepository.save(producto);
+        Producto guardado = IdentificadoresComerciales.guardar(
+                () -> productoRepository.saveAndFlush(producto), mensajeCodigoDuplicado(codigoProducto));
         inventarioService.configurarMinimo(guardado,
                 request.stockMinimo() != null ? request.stockMinimo() : BigDecimal.ZERO);
         auditoriaService.registrarEvento("PRODUCTOS", "CREAR", "Producto", guardado.getId().toString(),
@@ -104,6 +108,18 @@ public class ProductoService {
     public ProductoResponse actualizarProducto(ActualizarProductoRequest request) {
         Producto producto = productoRepository.findByIdForUpdate(request.id())
                 .orElseThrow(() -> new RecursoNoEncontradoException("Producto no encontrado con ID: " + request.id()));
+        String codigoAnterior = producto.getCodigoProducto();
+        if (request.codigoProducto() != null) {
+            String codigo = IdentificadoresComerciales.normalizarCodigo(request.codigoProducto());
+            if (!codigo.equals(codigoAnterior)) {
+                if (productoRepository.existsByCodigoProductoAndIdNot(codigo, producto.getId())) {
+                    throw new RecursoDuplicadoException(mensajeCodigoDuplicado(codigo));
+                }
+                // Una versión anterior puede haber creado proformas sin el nuevo campo.
+                detalleProformaRepository.fijarCodigoHistoricoPendiente(producto.getId(), codigoAnterior);
+                producto.setCodigoProducto(codigo);
+            }
+        }
 
         BigDecimal disponibleActual = inventarioService.calcularStockDisponibleSucursal(producto);
         boolean bajoAntes = NotificacionService.estaBajo(
@@ -165,7 +181,8 @@ public class ProductoService {
             inventarioService.configurarMinimo(producto, request.stockMinimo());
         }
 
-        Producto guardado = productoRepository.save(producto);
+        Producto guardado = IdentificadoresComerciales.guardar(
+                () -> productoRepository.saveAndFlush(producto), mensajeCodigoDuplicado(producto.getCodigoProducto()));
         boolean bajoDespues = NotificacionService.estaBajo(
                 Boolean.TRUE.equals(guardado.getEstado()), disponibleActual, inventarioService.minimoLocal(guardado));
         notificacionService.notificarCruceStockBajo(guardado, bajoAntes, bajoDespues, disponibleActual,
@@ -178,9 +195,14 @@ public class ProductoService {
                 guardado.getId().toString(),
                 "Producto actualizado "
                         + guardado.getCodigoProducto()
+                        + IdentificadoresComerciales.detalleCambio("código", codigoAnterior, guardado.getCodigoProducto())
                         + detallePrecio
                         + detalleAfectacion);
         return convertirProductoAResponse(guardado);
+    }
+
+    private String mensajeCodigoDuplicado(String codigo) {
+        return "Ya existe un producto con el código: " + codigo;
     }
 
     @Transactional

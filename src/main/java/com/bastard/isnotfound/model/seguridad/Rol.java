@@ -35,6 +35,7 @@ public class Rol {
     @Column(name = "name", length = 50, unique = true)
     private String nombre;
 
+    // Campo legado para compatibilidad con las migraciones aplicadas.
     @Column(name = "es_administrador", nullable = false)
     private Boolean esAdministrador = false;
 

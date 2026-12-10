@@ -3,7 +3,7 @@ package com.bastard.isnotfound.integration;
 import com.bastard.isnotfound.repository.empresa.EmpresaRepository;
 import com.bastard.isnotfound.repository.empresa.SerieRepository;
 import com.bastard.isnotfound.repository.seguridad.ModuloRepository;
-import com.bastard.isnotfound.repository.seguridad.RolRepository;
+import com.bastard.isnotfound.service.seguridad.PoliticaPrivilegiosService;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
@@ -26,7 +26,7 @@ class PostgreSqlEsquemaErpTest extends PostgresTestBase {
     private ModuloRepository moduloRepository;
 
     @Autowired
-    private RolRepository rolRepository;
+    private PoliticaPrivilegiosService privilegios;
 
     @Autowired
     private SerieRepository serieRepository;
@@ -42,6 +42,13 @@ class PostgreSqlEsquemaErpTest extends PostgresTestBase {
         assertThat(flywaySuccess).isNotNull().isGreaterThanOrEqualTo(4);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT success FROM dbo.flyway_schema_history WHERE version = '6'", Boolean.class)).isTrue();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT success FROM dbo.flyway_schema_history WHERE version = '7'", Boolean.class)).isTrue();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT success FROM dbo.flyway_schema_history WHERE version = '8'", Boolean.class)).isTrue();
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT indexname FROM pg_indexes WHERE schemaname = 'dbo' AND tablename = 'almacenes'
+                """, String.class)).contains("uq_almacenes_sucursal_codigo").doesNotContain("almacenes_codigo_key");
 
         List<String> tablas = jdbcTemplate.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'dbo'",
@@ -81,7 +88,7 @@ class PostgreSqlEsquemaErpTest extends PostgresTestBase {
                 "pedidos.importe_total", "compras.importe_total", "compras.pedido_id",
                 "detalles_pedido.total", "detalles_compra.total", "productos.tipo_afectacion_igv",
                 "proformas.igv", "ventas.igv", "comprobantes.igv", "comprobantes.motivo",
-                "detalles_proforma.igv", "detalles_proforma.tipo_afeccion",
+                "detalles_proforma.igv", "detalles_proforma.tipo_afeccion", "detalles_proforma.codigo_producto",
                 "detalles_ventas.igv", "detalles_ventas.tipo_afeccion",
                 "detalles_comprobante.igv", "detalles_comprobante.tipo_afeccion");
         assertThat(jdbcTemplate.queryForList("""
@@ -92,7 +99,8 @@ class PostgreSqlEsquemaErpTest extends PostgresTestBase {
 
         assertThat(empresaRepository.count()).isGreaterThanOrEqualTo(1);
         assertThat(moduloRepository.count()).isEqualTo(7);
-        assertThat(rolRepository.findFirstByEsAdministradorTrue()).isPresent();
+        assertThat(privilegios.existeAdministradorEfectivo(
+                empresaRepository.findAll().getFirst().getId(), privilegios.obtenerCatalogo())).isTrue();
         assertThat(serieRepository.count()).isGreaterThanOrEqualTo(10);
     }
 
@@ -144,7 +152,7 @@ class PostgreSqlEsquemaErpTest extends PostgresTestBase {
                 FROM dbo.comprobantes f CROSS JOIN dbo.series s WHERE s.tipo_documento = 'NOTA_DEBITO';
                 """);
 
-        Flyway flyway = Flyway.configure().dataSource(origen).defaultSchema("dbo").load();
+        Flyway flyway = Flyway.configure().dataSource(origen).defaultSchema("dbo").target("6").load();
         assertThatThrownBy(flyway::migrate).isInstanceOf(FlywayException.class).hasMessageContaining("V6: dbo.pedidos");
         assertThat(datos.queryForObject("SELECT tasa_impuesto FROM dbo.pedidos", BigDecimal.class))
                 .isEqualByComparingTo("0.18");
@@ -167,5 +175,33 @@ class PostgreSqlEsquemaErpTest extends PostgresTestBase {
         assertThat(datos.queryForObject("""
                 SELECT motivo FROM dbo.comprobantes WHERE comprobante_referencia_id IS NOT NULL
                 """, String.class)).isEqualTo("CORRECCION_PRECIO");
+
+        datos.update("""
+                INSERT INTO dbo.almacenes (id, sucursal_id, codigo)
+                SELECT gen_random_uuid(), id, 'PREVIO' FROM dbo.sucursales
+                """);
+        assertThat(Flyway.configure().dataSource(origen).defaultSchema("dbo").target("7").load().migrate().migrationsExecuted)
+                .isEqualTo(1);
+        assertThat(datos.queryForObject("SELECT codigo FROM dbo.almacenes", String.class)).isEqualTo("PREVIO");
+
+        datos.execute("""
+                INSERT INTO dbo.categorias (nombre) VALUES ('Histórico');
+                INSERT INTO dbo.unidades_medidas (nombre, codigo) VALUES ('Unidad', 'UNI');
+                INSERT INTO dbo.productos (id, categoria_id, unidad_medida_id, nombre, codigo_producto, tipo_afectacion_igv)
+                SELECT gen_random_uuid(), c.id, u.id, 'Producto previo', 'PREVIO', 'GRAVADO'
+                FROM dbo.categorias c CROSS JOIN dbo.unidades_medidas u;
+                INSERT INTO dbo.series (id, sucursal_id, tipo_documento, serie)
+                SELECT gen_random_uuid(), s.id, 'PROFORMA', 'PF01' FROM dbo.sucursales s;
+                INSERT INTO dbo.proformas (id, cliente_id, usuario_id, serie_id, correlativo, fecha_proforma, moneda, estado)
+                SELECT gen_random_uuid(), c.id, u.id, s.id, 1, current_date, 'PEN', 'VIGENTE'
+                FROM dbo.clientes c CROSS JOIN dbo.usuarios u CROSS JOIN dbo.series s
+                WHERE s.tipo_documento = 'PROFORMA';
+                INSERT INTO dbo.detalles_proforma (id, proforma_id, producto_id, cantidad, precio_unitario, total)
+                SELECT gen_random_uuid(), p.id, pr.id, 1, 10, 10 FROM dbo.proformas p CROSS JOIN dbo.productos pr;
+                """);
+        assertThat(Flyway.configure().dataSource(origen).defaultSchema("dbo").load().migrate().migrationsExecuted)
+                .isEqualTo(1);
+        datos.update("UPDATE dbo.productos SET codigo_producto = 'NUEVO'");
+        assertThat(datos.queryForObject("SELECT codigo_producto FROM dbo.detalles_proforma", String.class)).isEqualTo("PREVIO");
     }
 }

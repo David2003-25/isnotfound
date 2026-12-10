@@ -42,6 +42,20 @@ public class AlmacenController {
         return ResponseEntity.ok(almacenService.listarPorEstado(true));
     }
 
+    @GetMapping("/administracion")
+    @PreAuthorize("hasAuthority('EMPRESA')")
+    public ResponseEntity<?> listarAdministrativos(
+            @RequestParam(required = false) UUID sucursalId,
+            @RequestParam(required = false) Boolean estado) {
+        return ResponseEntity.ok(almacenService.listarAdministrativos(sucursalId, estado));
+    }
+
+    @GetMapping("/administracion/{id}")
+    @PreAuthorize("hasAuthority('EMPRESA')")
+    public ResponseEntity<?> consultarAdministrativo(@PathVariable UUID id) {
+        return ResponseEntity.ok(almacenService.obtenerAdministrativo(id));
+    }
+
     @PostMapping("/registrar")
     @PreAuthorize("hasAuthority('EMPRESA')")
     public ResponseEntity<?> registrarAlmacen(@Valid @RequestBody CrearAlmacenRequest request) {

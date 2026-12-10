@@ -56,7 +56,8 @@ public class AuthService {
     @Transactional
     public LoginResponse iniciarSesion(InicioSesionRequest credenciales, String ip, String userAgent) {
         String correoNorm = credenciales.correo().trim().toLowerCase();
-        Usuario usuario = usuarioRepository.findByCorreo(correoNorm).orElse(null);
+        // Mantener la cuenta estable hasta que se registre la sesión, incluso si se revocan sesiones en paralelo.
+        Usuario usuario = usuarioRepository.findByCorreoParaIniciarSesion(correoNorm).orElse(null);
         if (usuario == null) {
             if (auditoriaService != null) {
                 auditoriaService.registrarFalloAutenticacion(null, "USUARIOS", "LOGIN_FALLIDO", "Auth", correoNorm,

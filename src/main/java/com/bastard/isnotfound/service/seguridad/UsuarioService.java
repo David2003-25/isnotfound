@@ -8,23 +8,24 @@ import com.bastard.isnotfound.exception.RecursoDuplicadoException;
 import com.bastard.isnotfound.exception.RecursoNoEncontradoException;
 import com.bastard.isnotfound.exception.ReglaNegocioException;
 import com.bastard.isnotfound.model.empresa.Sucursal;
-import com.bastard.isnotfound.model.seguridad.Modulo;
 import com.bastard.isnotfound.model.seguridad.Rol;
 import com.bastard.isnotfound.model.seguridad.Sesion;
 import com.bastard.isnotfound.model.seguridad.Usuario;
 import com.bastard.isnotfound.repository.empresa.SucursalRepository;
+import com.bastard.isnotfound.repository.inventario.AlmacenRepository;
 import com.bastard.isnotfound.repository.seguridad.RolRepository;
 import com.bastard.isnotfound.repository.seguridad.SesionRepository;
 import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
 import com.bastard.isnotfound.service.auditoria.AuditoriaService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.*;
-import java.util.stream.Collectors;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -32,31 +33,28 @@ public class UsuarioService {
 
     private final UsuarioRepository usuarioRepository;
     private final SucursalRepository sucursalRepository;
+    private final AlmacenRepository almacenRepository;
     private final PasswordEncoder passwordEncoder;
     private final RolRepository rolRepository;
     private final SesionRepository sesionRepository;
     private final UsuarioActualService usuarioActualService;
     private final AuditoriaService auditoriaService;
+    private final PoliticaPrivilegiosService privilegios;
 
     @Transactional
     public UsuarioResponse registrarUsuario(CrearUsuarioRequest usuarioRequest) {
-        if (usuarioRequest.sucursalId() != null) usuarioActualService.validarSucursal(usuarioRequest.sucursalId());
+        Usuario actor = privilegios.bloquearEmpresa("USUARIOS");
+        UUID empresaId = actor.getSucursal().getEmpresa().getId();
         String correo = usuarioRequest.correo().toLowerCase().trim();
         if (usuarioRepository.existsByCorreo(correo)) {
             throw new RecursoDuplicadoException("Correo ya registrado en el sistema");
         }
 
-        Sucursal sucursal = sucursalRepository.findById(usuarioActualService.obtenerSucursalId())
-                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro la sucursal"));
-        if (!Boolean.TRUE.equals(sucursal.getEstado())) {
-            throw new ReglaNegocioException("No se puede asignar un usuario a una sucursal inactiva");
-        }
+        UUID sucursalId = usuarioRequest.sucursalId() != null
+                ? usuarioRequest.sucursalId() : actor.getSucursal().getId();
+        Sucursal sucursal = bloquearSucursalActiva(sucursalId, empresaId);
 
-        Rol rol = rolRepository.findById(usuarioRequest.rolId())
-                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro el rol"));
-
-        Usuario actor = usuarioActualService.obtenerUsuario();
-        validarPrivilegiosSobreRol(actor, rol);
+        Rol rol = obtenerRolDelegable(actor, usuarioRequest.rolId());
 
         Usuario usuario = crearUsuario(usuarioRequest, sucursal, rol);
         usuarioRepository.save(usuario);
@@ -64,17 +62,17 @@ public class UsuarioService {
         auditoriaService.registrarEvento("USUARIOS", "CREAR", "Usuario", usuario.getId().toString(),
                 "Usuario registrado: " + usuario.getCorreo());
 
-        usuarioActualService.validarSucursal(usuario.getSucursal().getId());
         return convertirUsuarioAResponse(usuario);
     }
 
     @Transactional
     public void actualizarUsuario(ActualizarUsuarioRequest usuarioRequest) {
-        Usuario actor = usuarioActualService.obtenerUsuario();
-        Usuario usuario = usuarioRepository.findByIdForUpdate(usuarioRequest.usuarioId()).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Usuario no encontrado con ID: " + usuarioRequest.usuarioId()));
-
-        validarPrivilegiosSobreObjetivo(actor, usuario);
+        Usuario actor = privilegios.bloquearEmpresa("USUARIOS");
+        UUID empresaId = actor.getSucursal().getEmpresa().getId();
+        Usuario usuario = bloquearUsuarioDelegable(actor, usuarioRequest.usuarioId(), empresaId);
+        boolean cambiaRol = usuarioRequest.rolId() != null && !usuarioRequest.rolId().equals(usuario.getRol().getId());
+        Set<UUID> catalogo = cambiaRol ? privilegios.obtenerCatalogo() : Set.of();
+        boolean eraAdministrador = cambiaRol && privilegios.esAdministradorEfectivo(usuario, catalogo);
 
         if (usuarioRequest.nombre() != null && !usuarioRequest.nombre().isBlank()) {
             usuario.setNombre(usuarioRequest.nombre().trim());
@@ -82,14 +80,11 @@ public class UsuarioService {
         if (usuarioRequest.apellido() != null && !usuarioRequest.apellido().isBlank()) {
             usuario.setApellido(usuarioRequest.apellido().trim());
         }
+        UUID sucursalAnteriorId = usuario.getSucursal().getId();
+        boolean cambiaSucursal = usuarioRequest.sucursalId() != null
+                && !usuarioRequest.sucursalId().equals(sucursalAnteriorId);
         if (usuarioRequest.sucursalId() != null) {
-            usuarioActualService.validarSucursal(usuarioRequest.sucursalId());
-            Sucursal sucursal = sucursalRepository.findById(usuarioActualService.obtenerSucursalId())
-                    .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro la sucursal"));
-            if (!Boolean.TRUE.equals(sucursal.getEstado())) {
-                throw new ReglaNegocioException("La sucursal seleccionada está inactiva");
-            }
-            usuario.setSucursal(sucursal);
+            usuario.setSucursal(bloquearSucursalActiva(usuarioRequest.sucursalId(), empresaId));
         }
         if (usuarioRequest.correo() != null && !usuarioRequest.correo().isBlank()) {
             String correo = usuarioRequest.correo().toLowerCase().trim();
@@ -98,24 +93,20 @@ public class UsuarioService {
             }
             usuario.setCorreo(correo);
         }
-        if (usuarioRequest.rolId() != null && !usuarioRequest.rolId().equals(usuario.getRol().getId())) {
-            if (actor.getId().equals(usuario.getId()) && !Boolean.TRUE.equals(actor.getRol().getEsAdministrador())) {
-                throw new AccessDeniedException("No puedes modificar tu propio rol");
-            }
-            Rol rolActual = rolRepository.findByIdForUpdate(usuario.getRol().getId()).orElse(usuario.getRol());
-            if (Boolean.TRUE.equals(rolActual.getEsAdministrador()) && Boolean.TRUE.equals(usuario.getEstado())) {
-                long activosAdmin = usuarioRepository.countByRolEsAdministradorTrueAndSucursalIdAndEstadoTrue(usuario.getSucursal().getId());
-                if (activosAdmin <= 1) {
-                    throw new ReglaNegocioException("No se puede quitar el rol administrador al último administrador operativo");
-                }
-            }
-            Rol nuevoRol = rolRepository.findById(usuarioRequest.rolId())
-                    .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro el rol"));
-            validarPrivilegiosSobreRol(actor, nuevoRol);
-            usuario.setRol(nuevoRol);
+        if (cambiaRol) {
+            usuario.setRol(obtenerRolDelegable(actor, usuarioRequest.rolId()));
         }
 
         usuarioRepository.save(usuario);
+        if (eraAdministrador && !privilegios.esAdministradorEfectivo(usuario, catalogo)) {
+            usuarioRepository.flush();
+            privilegios.validarAdministradorRestante(empresaId, catalogo);
+        }
+        if (cambiaSucursal) {
+            sesionRepository.revocarSesionesPorUsuario(usuario.getId());
+            // El usuario ya no puede ser responsable de almacenes de la sucursal anterior.
+            almacenRepository.desvincularResponsableDeSucursal(usuario.getId(), sucursalAnteriorId);
+        }
         auditoriaService.registrarEvento("USUARIOS", "ACTUALIZAR", "Usuario", usuario.getId().toString(),
                 "Usuario actualizado: " + usuario.getCorreo());
     }
@@ -125,10 +116,8 @@ public class UsuarioService {
         if (nuevaPasswordPlana == null || nuevaPasswordPlana.isBlank() || nuevaPasswordPlana.length() < 6) {
             throw new ReglaNegocioException("La contraseña debe tener al menos 6 caracteres");
         }
-        Usuario actor = usuarioActualService.obtenerUsuario();
-        Usuario usuario = usuarioRepository.findByIdForUpdate(usuarioId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
-
-        validarPrivilegiosSobreObjetivo(actor, usuario);
+        Usuario actor = privilegios.bloquearEmpresa("USUARIOS");
+        Usuario usuario = bloquearUsuarioDelegable(actor, usuarioId, actor.getSucursal().getEmpresa().getId());
 
         usuario.setPasswordHash(passwordEncoder.encode(nuevaPasswordPlana));
         usuarioRepository.save(usuario);
@@ -140,21 +129,18 @@ public class UsuarioService {
 
     @Transactional
     public void desactivarUsuario(UUID usuarioId) {
-        Usuario actor = usuarioActualService.obtenerUsuario();
-        Usuario usuario = usuarioRepository.findByIdForUpdate(usuarioId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado con ID: " + usuarioId));
-
-        validarPrivilegiosSobreObjetivo(actor, usuario);
-
-        Rol rol = rolRepository.findByIdForUpdate(usuario.getRol().getId()).orElse(usuario.getRol());
-        if (Boolean.TRUE.equals(rol.getEsAdministrador()) && Boolean.TRUE.equals(usuario.getEstado())) {
-            long activosAdmin = usuarioRepository.countByRolEsAdministradorTrueAndSucursalIdAndEstadoTrue(usuario.getSucursal().getId());
-            if (activosAdmin <= 1) {
-                throw new ReglaNegocioException("No se puede desactivar al último administrador operativo");
-            }
-        }
+        Usuario actor = privilegios.bloquearEmpresa("USUARIOS");
+        UUID empresaId = actor.getSucursal().getEmpresa().getId();
+        Usuario usuario = bloquearUsuarioDelegable(actor, usuarioId, empresaId);
+        Set<UUID> catalogo = privilegios.obtenerCatalogo();
+        boolean eraAdministrador = privilegios.esAdministradorEfectivo(usuario, catalogo);
 
         usuario.setEstado(false);
         usuarioRepository.save(usuario);
+        if (eraAdministrador) {
+            usuarioRepository.flush();
+            privilegios.validarAdministradorRestante(empresaId, catalogo);
+        }
         sesionRepository.revocarSesionesPorUsuario(usuarioId);
 
         auditoriaService.registrarEvento("USUARIOS", "DESACTIVAR", "Usuario", usuario.getId().toString(),
@@ -163,10 +149,8 @@ public class UsuarioService {
 
     @Transactional
     public void reactivarUsuario(UUID usuarioId) {
-        Usuario actor = usuarioActualService.obtenerUsuario();
-        Usuario usuario = usuarioRepository.findByIdForUpdate(usuarioId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
-
-        validarPrivilegiosSobreObjetivo(actor, usuario);
+        Usuario actor = privilegios.bloquearEmpresa("USUARIOS");
+        Usuario usuario = bloquearUsuarioDelegable(actor, usuarioId, actor.getSucursal().getEmpresa().getId());
 
         if (!Boolean.TRUE.equals(usuario.getSucursal().getEstado())) {
             throw new ReglaNegocioException("No se puede reactivar el usuario porque su sucursal está inactiva");
@@ -182,8 +166,9 @@ public class UsuarioService {
     @Transactional(readOnly = true)
     public List<SesionResponse> listarSesiones(UUID usuarioId) {
         Usuario actor = usuarioActualService.obtenerUsuario();
-        Usuario objetivo = usuarioRepository.findById(usuarioId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
-        validarPrivilegiosSobreObjetivo(actor, objetivo);
+        Usuario objetivo = usuarioRepository.findByIdAndSucursalEmpresaId(usuarioId, actor.getSucursal().getEmpresa().getId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
+        privilegios.validarDelegacion(actor.getRol(), objetivo.getRol().getModulos());
 
         return sesionRepository.findByUsuarioIdOrderByFechaInicioDesc(usuarioId).stream()
                 .map(s -> new SesionResponse(
@@ -194,10 +179,13 @@ public class UsuarioService {
 
     @Transactional
     public void revocarSesion(UUID sesionId) {
-        Usuario actor = usuarioActualService.obtenerUsuario();
+        Usuario actor = privilegios.bloquearEmpresa("USUARIOS");
         Sesion sesion = sesionRepository.findById(sesionId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Sesión no encontrada"));
-        validarPrivilegiosSobreObjetivo(actor, sesion.getUsuario());
+        if (!actor.getSucursal().getEmpresa().getId().equals(sesion.getUsuario().getSucursal().getEmpresa().getId())) {
+            throw new RecursoNoEncontradoException("Sesión no encontrada");
+        }
+        privilegios.validarDelegacion(actor.getRol(), sesion.getUsuario().getRol().getModulos());
 
         sesion.setRevocado(true);
         sesionRepository.save(sesion);
@@ -208,67 +196,62 @@ public class UsuarioService {
 
     @Transactional(readOnly = true)
     public UsuarioResponse obtenerPorId(UUID usuarioId) {
-        Usuario usuario = usuarioRepository.findById(usuarioId).filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
-        usuarioActualService.validarSucursal(usuario.getSucursal().getId());
+        Usuario usuario = usuarioRepository.findByIdAndSucursalEmpresaId(usuarioId, usuarioActualService.obtenerEmpresaId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
         return convertirUsuarioAResponse(usuario);
     }
 
     @Transactional(readOnly = true)
     public UsuarioResponse obtenerPorCorreo(String correo) {
-        Usuario usuario = usuarioRepository.findByCorreo(correo.toLowerCase().trim()).orElseThrow(
-                () -> new RecursoNoEncontradoException("Usuario no encontrado"));
-        usuarioActualService.validarSucursal(usuario.getSucursal().getId());
+        Usuario usuario = usuarioRepository.findByCorreoAndSucursalEmpresaId(
+                correo.toLowerCase().trim(), usuarioActualService.obtenerEmpresaId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
         return convertirUsuarioAResponse(usuario);
     }
 
     @Transactional(readOnly = true)
     public List<UsuarioResponse> listarTodos() {
-        return convertirListAResponse(usuarioRepository.findBySucursalId(usuarioActualService.obtenerSucursalId()));
+        return convertirListAResponse(usuarioRepository.findBySucursalEmpresaId(usuarioActualService.obtenerEmpresaId()));
     }
 
     @Transactional(readOnly = true)
     public List<UsuarioResponse> listarPorSucursal(UUID sucursalId) {
-        usuarioActualService.validarSucursal(sucursalId);
+        usuarioActualService.validarSucursalDeEmpresa(sucursalId);
         return convertirListAResponse(usuarioRepository.findBySucursalId(sucursalId));
     }
 
     @Transactional(readOnly = true)
     public List<UsuarioResponse> listarPorEstado(Boolean estado) {
-        return convertirListAResponse(usuarioRepository.findByEstado(estado).stream().filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).toList());
+        return convertirListAResponse(usuarioRepository.findBySucursalEmpresaIdAndEstado(usuarioActualService.obtenerEmpresaId(), estado));
     }
 
     @Transactional(readOnly = true)
     public List<UsuarioResponse> buscarPorTexto(String texto) {
-        List<Usuario> usuarios = usuarioRepository
-                .findByNombreContainingIgnoreCaseOrApellidoContainingIgnoreCaseOrCorreoContainingIgnoreCase(
-                        texto, texto, texto);
-        return convertirListAResponse(usuarios.stream().filter(local -> usuarioActualService.pertenece(local.getSucursal().getId())).toList());
+        String patron = "%" + texto.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        return convertirListAResponse(usuarioRepository.buscarEnEmpresa(usuarioActualService.obtenerEmpresaId(), patron));
     }
 
-    private void validarPrivilegiosSobreObjetivo(Usuario actor, Usuario objetivo) {
-        usuarioActualService.validarSucursal(objetivo.getSucursal().getId());
-        boolean actorAdmin = Boolean.TRUE.equals(actor.getRol().getEsAdministrador());
-        boolean objetivoAdmin = Boolean.TRUE.equals(objetivo.getRol().getEsAdministrador());
-        if (objetivoAdmin && !actorAdmin) {
-            throw new AccessDeniedException("No tienes privilegios para administrar una cuenta administradora");
-        }
+    private Usuario bloquearUsuarioDelegable(Usuario actor, UUID usuarioId, UUID empresaId) {
+        Usuario objetivo = usuarioRepository.findByIdAndSucursalEmpresaIdForUpdate(usuarioId, empresaId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
+        privilegios.validarDelegacion(actor.getRol(), objetivo.getRol().getModulos());
+        return objetivo;
     }
 
-    private void validarPrivilegiosSobreRol(Usuario actor, Rol rolDestino) {
-        boolean actorAdmin = Boolean.TRUE.equals(actor.getRol().getEsAdministrador());
-        if (actorAdmin) {
-            return;
+    private Rol obtenerRolDelegable(Usuario actor, UUID rolId) {
+        Rol rol = rolRepository.findById(rolId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró el rol"));
+        privilegios.validarDelegacion(actor.getRol(), rol.getModulos());
+        return rol;
+    }
+
+    private Sucursal bloquearSucursalActiva(UUID sucursalId, UUID empresaId) {
+        Sucursal sucursal = sucursalRepository.findByIdAndEmpresaIdForUpdate(sucursalId, empresaId)
+                .orElseThrow(() -> new RecursoNoEncontradoException("Sucursal no encontrada con ID: " + sucursalId));
+        if (!Boolean.TRUE.equals(sucursal.getEstado())) {
+            throw new ReglaNegocioException("No se puede asignar un usuario a una sucursal inactiva");
         }
-        if (Boolean.TRUE.equals(rolDestino.getEsAdministrador())) {
-            throw new AccessDeniedException("Solo un administrador puede asignar el rol administrador");
-        }
-        Set<UUID> modulosActor = actor.getRol().getModulos().stream()
-                .map(Modulo::getId).collect(Collectors.toSet());
-        for (Modulo m : rolDestino.getModulos()) {
-            if (!modulosActor.contains(m.getId())) {
-                throw new AccessDeniedException("No puedes asignar un rol con módulos fuera de tus autoridades: " + m.getCodigo());
-            }
-        }
+        return sucursal;
     }
 
     public Usuario crearUsuario(CrearUsuarioRequest usuarioRequest, Sucursal sucursal, Rol rol) {

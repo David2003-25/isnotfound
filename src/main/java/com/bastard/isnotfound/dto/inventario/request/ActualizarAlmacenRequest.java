@@ -12,5 +12,6 @@ public record ActualizarAlmacenRequest(
         @Size(max = 6) String ubigeo,
         @Size(max = 50) String departamento,
         @Size(max = 50) String provincia,
-        @Size(max = 50) String distrito
+        @Size(max = 50) String distrito,
+        @Size(max = 8) String codigo
 ) {}
