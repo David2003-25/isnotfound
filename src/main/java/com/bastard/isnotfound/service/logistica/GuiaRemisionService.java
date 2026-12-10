@@ -320,12 +320,17 @@ public class GuiaRemisionService {
 
     @Transactional(readOnly = true)
     public GuiaRemisionResponse obtenerPorId(UUID id) {
+        GuiaRemision guia = obtenerGuiaAutorizada(id);
+        return mapToResponse(guia, detalleGuiaRemisionRepository.findByGuiaRemisionId(id));
+    }
+
+    private GuiaRemision obtenerGuiaAutorizada(UUID id) {
         GuiaRemision g = guiaRemisionRepository.findByIdAndSerieSucursalId(id, usuarioActualService.obtenerSucursalId())
                 .orElseThrow(() -> new RecursoNoEncontradoException("GRE no encontrada"));
         if (g.getVenta() == null && !tieneAutoridadAlmacenes()) {
             throw new AccessDeniedException("No tiene autorización para consultar GRE de traslado interno");
         }
-        return mapToResponse(g, detalleGuiaRemisionRepository.findByGuiaRemisionId(g.getId()));
+        return g;
     }
 
     @Transactional(readOnly = true)
@@ -337,7 +342,21 @@ public class GuiaRemisionService {
 
     @Transactional(readOnly = true)
     public byte[] generarPdfSimulado(UUID id) {
-        return documentoPdfService.generarPdfGuiaRemision(obtenerPorId(id));
+        GuiaRemision g = obtenerGuiaAutorizada(id);
+        GuiaRemisionResponse respuesta = mapToResponse(g, detalleGuiaRemisionRepository.findByGuiaRemisionId(id));
+        String referencia = null;
+        if (g.getVenta() != null) {
+            Venta venta = g.getVenta();
+            referencia = "Venta " + venta.getSerie().getSerie() + "-" + String.format("%06d", venta.getCorrelativo());
+        } else if (g.getTraslado() != null) {
+            Traslado traslado = g.getTraslado();
+            referencia = "Traslado " + traslado.getSerie().getSerie() + "-" + String.format("%06d", traslado.getCorrelativo());
+        }
+        return documentoPdfService.generarPdfGuiaRemision(respuesta,
+                new DocumentoPdfService.Emisor(g.getEmisorRuc(), g.getEmisorRazonSocial(), g.getEmisorDireccion()),
+                new DocumentoPdfService.Transporte(g.getPlacaVehiculo(), g.getConductorDni(),
+                        g.getConductorNombre(), g.getConductorLicencia(), g.getTransportistaRuc(),
+                        g.getTransportistaRazonSocial()), referencia);
     }
 
     private boolean tieneAutoridadAlmacenes() {

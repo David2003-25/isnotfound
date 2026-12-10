@@ -19,10 +19,11 @@ import com.bastard.isnotfound.repository.ventas.DetalleProformaRepository;
 import com.bastard.isnotfound.repository.ventas.ProformaRepository;
 import com.bastard.isnotfound.service.auditoria.AuditoriaService;
 import com.bastard.isnotfound.service.comun.CalculoImportesService;
+import com.bastard.isnotfound.service.comun.DocumentoPdfService;
+import com.bastard.isnotfound.service.empresa.EmpresaService;
 import com.bastard.isnotfound.service.empresa.SerieService;
 import com.bastard.isnotfound.service.seguridad.UsuarioActualService;
 import com.bastard.isnotfound.service.tiempo.FechaPeruService;
-
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +47,19 @@ public class ProformaService {
     private final CalculoImportesService calculoImportesService;
     private final AuditoriaService auditoriaService;
     private final FechaPeruService fechaPeruService;
+    private final EmpresaService empresaService;
+    private final DocumentoPdfService documentoPdfService;
+
+    @Transactional(readOnly = true)
+    public byte[] generarPdf(UUID id) {
+        Proforma proforma = obtenerProformaAutorizada(id);
+        ProformaResponse respuesta = convertirProformaAResponse(proforma, detalleProformaRepository.findByProformaId(id));
+        var empresa = empresaService.obtenerConfiguracionPrincipal();
+        return documentoPdfService.generarPdfProforma(respuesta,
+                new DocumentoPdfService.Emisor(empresa.ruc(), empresa.razonSocial(), empresa.direccionFiscal(),
+                        DocumentoPdfService.ubicacionFiscal(empresa.distrito(), empresa.provincia(), empresa.departamento())),
+                proforma.getCliente().getRuc(), proforma.getCliente().getDireccion());
+    }
 
     @Transactional
     public ProformaResponse crearProforma(CrearProformaRequest request) {
@@ -164,9 +178,13 @@ public class ProformaService {
 
     @Transactional(readOnly = true)
     public ProformaResponse obtenerPorId(UUID id) {
-        Proforma p = proformaRepository.findByIdAndSerieSucursalId(id, usuarioActualService.obtenerSucursalId())
-                .orElseThrow(() -> new RecursoNoEncontradoException("Proforma no encontrada con ID: " + id));
+        Proforma p = obtenerProformaAutorizada(id);
         return convertirProformaAResponse(p, detalleProformaRepository.findByProformaId(id));
+    }
+
+    private Proforma obtenerProformaAutorizada(UUID id) {
+        return proformaRepository.findByIdAndSerieSucursalId(id, usuarioActualService.obtenerSucursalId())
+                .orElseThrow(() -> new RecursoNoEncontradoException("Proforma no encontrada con ID: " + id));
     }
 
     @Transactional(readOnly = true)

@@ -463,9 +463,13 @@ public class ComprobanteService {
 
     @Transactional(readOnly = true)
     public ComprobanteResponse obtenerPorId(UUID id) {
-        Comprobante c = comprobanteRepository.findByIdAndSerieSucursalId(id, usuarioActualService.obtenerSucursalId())
+        Comprobante comprobante = obtenerComprobanteAutorizado(id);
+        return mapToResponse(comprobante, detalleComprobanteRepository.findByComprobanteId(id));
+    }
+
+    private Comprobante obtenerComprobanteAutorizado(UUID id) {
+        return comprobanteRepository.findByIdAndSerieSucursalId(id, usuarioActualService.obtenerSucursalId())
                 .orElseThrow(() -> new RecursoNoEncontradoException("Comprobante no encontrado con ID: " + id));
-        return mapToResponse(c, detalleComprobanteRepository.findByComprobanteId(c.getId()));
     }
 
     @Transactional(readOnly = true)
@@ -477,11 +481,25 @@ public class ComprobanteService {
 
     @Transactional(readOnly = true)
     public byte[] generarPdfSimulado(UUID id) {
-        return documentoPdfService.generarPdfComprobante(obtenerPorId(id));
+        Comprobante comprobante = obtenerComprobanteAutorizado(id);
+        ComprobanteResponse respuesta = mapToResponse(comprobante, detalleComprobanteRepository.findByComprobanteId(id));
+        DocumentoPdfService.Referencia referencia = null;
+        Venta venta = comprobante.getVenta();
+        if (respuesta.comprobanteReferenciaId() != null) {
+            Comprobante original = obtenerComprobanteAutorizado(respuesta.comprobanteReferenciaId());
+            referencia = new DocumentoPdfService.Referencia(original.getSerie().getTipoDocumento(),
+                    original.getFechaEmision().toLocalDate(), numeroCompleto(original));
+            venta = original.getVenta();
+        }
+        var formaPago = venta == null ? null : venta.getFormaPago();
+        return documentoPdfService.generarPdfComprobante(respuesta, referencia, formaPago);
+    }
+
+    private String numeroCompleto(Comprobante comprobante) {
+        return comprobante.getSerie().getSerie() + "-" + String.format("%06d", comprobante.getCorrelativo());
     }
 
     public ComprobanteResponse mapToResponse(Comprobante c, List<DetalleComprobante> detalles) {
-        String numCompleto = c.getSerie().getSerie() + "-" + String.format("%06d", c.getCorrelativo());
         List<DetalleComprobanteResponse> dets = detalles.stream()
                 .map(d -> new DetalleComprobanteResponse(
                         d.getId(),
@@ -501,7 +519,7 @@ public class ComprobanteService {
         return new ComprobanteResponse(
                 c.getId(),
                 c.getSerie().getTipoDocumento(),
-                numCompleto,
+                numeroCompleto(c),
                 c.getSerie().getId(),
                 c.getCorrelativo(),
                 c.getVenta() != null ? c.getVenta().getId() : null,

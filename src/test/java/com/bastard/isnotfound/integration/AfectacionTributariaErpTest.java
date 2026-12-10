@@ -3,12 +3,12 @@ package com.bastard.isnotfound.integration;
 import com.bastard.isnotfound.repository.empresa.SucursalRepository;
 import com.bastard.isnotfound.repository.empresa.SerieRepository;
 import com.bastard.isnotfound.repository.facturacion.ComprobanteRepository;
+import com.bastard.isnotfound.repository.auditoria.AuditoriaEventoRepository;
+import com.bastard.isnotfound.repository.inventario.MovimientoInventarioRepository;
 import com.bastard.isnotfound.repository.ventas.VentaRepository;
 import com.bastard.isnotfound.repository.ventas.ProformaRepository;
 import com.bastard.isnotfound.model.enums.EstadoProforma;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.lowagie.text.pdf.PdfReader;
-import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +23,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static com.bastard.isnotfound.integration.PdfErpTestSupport.textoPdf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -36,6 +37,8 @@ class AfectacionTributariaErpTest {
     @Autowired private ProformaRepository proformas;
     @Autowired private SerieRepository series;
     @Autowired private ComprobanteRepository comprobantes;
+    @Autowired private AuditoriaEventoRepository auditoria;
+    @Autowired private MovimientoInventarioRepository movimientos;
     @Value("${inicial.admin.correo}") private String correo;
     @Value("${inicial.admin.password}") private String password;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -128,36 +131,72 @@ class AfectacionTributariaErpTest {
         verificarImportes(facturaFinal, "importeTotal");
         assertThat(facturaFinal.get("detalles")).isEqualTo(factura.get("detalles"));
 
+        JsonNode correccionCredito = enviar(token, "/api/comprobante/notaCredito", Map.of(
+                "facturaId", facturaId, "motivo", "CORRECCION_PRECIO", "detalles", ajustesCredito), 201);
+        verificarNota(correccionCredito, "10", "1.80", "31.80");
+
+        long eventosAntes = auditoria.count();
+        long movimientosAntes = movimientos.count();
+        long proformasAntes = proformas.count();
+        long comprobantesAntes = comprobantes.count();
+        var correlativosAntes = series.findAll().stream().collect(java.util.stream.Collectors.toMap(
+                serie -> serie.getId(), serie -> serie.getUltimoCorrelativo()));
+
         verificarPdfFactura(token, facturaId);
+        String numeroFactura = factura.path("numeroCompleto").asText();
+        verificarPdfAjuste(token, nc, numeroFactura, "NOTA DE CRÉDITO", "Descuento", "10.00", "31.80");
+        verificarPdfAjuste(token, correccionCredito, numeroFactura, "NOTA DE CRÉDITO", "Corrección de precio", "10.00", "31.80");
+        verificarPdfAjuste(token, nd, numeroFactura, "NOTA DE DÉBITO", "Corrección de precio", "20.00", "63.60");
+
+        String pdfProforma = descargarPdf(token, "/api/proforma/" + proformaId + "/pdf");
+        assertThat(pdfProforma).contains("Documento comercial. No constituye un comprobante de pago.",
+                        proforma.path("numeroCompleto").asText(), "TRESCIENTOS DIECIOCHO CON 00/100 SOLES", ruc, "Av. Prueba")
+                .containsPattern("Operaciones gravadas:\\s*S/\\s*100\\.00")
+                .containsPattern("Importe total:\\s*S/\\s*318\\.00")
+                .doesNotContain("SUNAT", "Otros cargos");
+        assertThat(auditoria.count()).isEqualTo(eventosAntes);
+        assertThat(movimientos.count()).isEqualTo(movimientosAntes);
+        assertThat(proformas.count()).isEqualTo(proformasAntes);
+        assertThat(comprobantes.count()).isEqualTo(comprobantesAntes);
+        assertThat(series.findAll()).allSatisfy(serie ->
+                assertThat(serie.getUltimoCorrelativo()).isEqualTo(correlativosAntes.get(serie.getId())));
         verificarDevolucionConRedondeo(token, cliente, almacen, ids, items);
 
     }
 
     private void verificarPdfFactura(String token, String facturaId) throws Exception {
-        byte[] pdf = mvc.perform(get("/api/comprobante/" + facturaId + "/pdf")
+        String contenido = descargarPdf(token, "/api/comprobante/" + facturaId + "/pdf");
+        assertThat(contenido).contains("Uso académico · Emisión no enviada a SUNAT", "Forma de pago", "CONTADO");
+        assertThat(contenido).containsPattern("Operaciones gravadas:\\s*S/\\s*100(?:\\.0+)?(?=\\s|$)");
+        assertThat(contenido).containsPattern("Operaciones exoneradas:\\s*S/\\s*100(?:\\.0+)?(?=\\s|$)");
+        assertThat(contenido).containsPattern("Operaciones inafectas:\\s*S/\\s*100(?:\\.0+)?(?=\\s|$)");
+        assertThat(contenido).containsPattern("IGV:\\s*S/\\s*18(?:\\.0+)?(?=\\s|$)");
+        assertThat(contenido).containsPattern("Importe total:\\s*S/\\s*318(?:\\.0+)?(?=\\s|$)");
+        assertThat(contenido).doesNotContainIgnoringCase("Otros cargos");
+    }
+
+    private void verificarPdfAjuste(String token, JsonNode nota, String referencia, String tipo, String motivo,
+                                    String ajuste, String total) throws Exception {
+        String contenido = descargarPdf(token, "/api/comprobante/" + nota.path("id").asText() + "/pdf");
+        assertThat(contenido).contains(tipo, referencia, "DOCUMENTO QUE MODIFICA", motivo, "Ajuste neto", ajuste)
+                .containsPattern("Importe total:\\s*S/\\s*" + java.util.regex.Pattern.quote(total))
+                .doesNotContain("V. Unit.", "Cantidad");
+        if ("NOTA DE CRÉDITO".equals(tipo)) {
+            assertThat(contenido).contains("Denominación", "FACTURA", "Número", "Condición de pago", "CONTADO")
+                    .containsPattern("Fecha\\s*:\\s*\\d{2}/\\d{2}/\\d{4}");
+        } else {
+            assertThat(contenido).contains("Base gravada", "Base exonerada", "Base inafecta")
+                    .doesNotContain("Subtotal", "Descuentos");
+        }
+    }
+
+    private String descargarPdf(String token, String ruta) throws Exception {
+        byte[] pdf = mvc.perform(get(ruta)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_PDF))
                 .andReturn().getResponse().getContentAsByteArray();
-
-        PdfReader reader = new PdfReader(pdf);
-        try {
-            PdfTextExtractor extractor = new PdfTextExtractor(reader);
-            StringBuilder texto = new StringBuilder();
-            for (int pagina = 1; pagina <= reader.getNumberOfPages(); pagina++) {
-                texto.append(extractor.getTextFromPage(pagina)).append(' ');
-            }
-            String contenido = texto.toString().replaceAll("\\s+", " ");
-            assertThat(contenido).contains("DOCUMENTO SIMULADO - SIN VALIDEZ TRIBUTARIA");
-            assertThat(contenido).containsPattern("Operaciones gravadas:\\s*100(?:\\.0+)?(?=\\s|$)");
-            assertThat(contenido).containsPattern("Operaciones exoneradas:\\s*100(?:\\.0+)?(?=\\s|$)");
-            assertThat(contenido).containsPattern("Operaciones inafectas:\\s*100(?:\\.0+)?(?=\\s|$)");
-            assertThat(contenido).containsPattern("IGV:\\s*18(?:\\.0+)?(?=\\s|$)");
-            assertThat(contenido).containsPattern("Importe Total:\\s*PEN\\s+318(?:\\.0+)?(?=\\s|$)");
-            assertThat(contenido).doesNotContainIgnoringCase("Otros cargos");
-        } finally {
-            reader.close();
-        }
+        return textoPdf(pdf);
     }
 
     private void verificarDevolucionConRedondeo(
@@ -209,6 +248,11 @@ class AfectacionTributariaErpTest {
                     "facturaId", facturaId, "motivo", "DEVOLUCION", "devolucionId", devolucionId,
                     "detalles", ajustes), 201);
             verificarNota(nota, bases[i], impuestos[i], totales[i]);
+            if (i == 0) {
+                assertThat(descargarPdf(token, "/api/comprobante/" + nota.path("id").asText() + "/pdf"))
+                        .contains(factura.path("numeroCompleto").asText(), "Cantidad", "V. Unit.", "0.333", "100.0000")
+                        .doesNotContain("Ajuste neto");
+            }
             for (JsonNode detalle : nota.path("detalles")) {
                 assertThat(detalle.path("cantidad").decimalValue()).isEqualByComparingTo(cantidades[i]);
             }
