@@ -1,17 +1,23 @@
 package com.bastard.isnotfound.integration;
 
 import com.bastard.isnotfound.dto.inventario.request.RegistrarAjusteInventarioRequest;
+import com.bastard.isnotfound.dto.logistica.request.RegistrarTrasladoRequest;
 import com.bastard.isnotfound.dto.seguridad.request.CrearUsuarioRequest;
 import com.bastard.isnotfound.dto.seguridad.request.InicioSesionRequest;
+import com.bastard.isnotfound.dto.ventas.request.CrearProformaRequest;
+import com.bastard.isnotfound.dto.ventas.request.ItemProformaRequest;
 import com.bastard.isnotfound.dto.ventas.request.ItemVentaRequest;
 import com.bastard.isnotfound.dto.ventas.request.RegistrarVentaRequest;
 import com.bastard.isnotfound.model.catalogo.*;
 import com.bastard.isnotfound.model.empresa.*;
 import com.bastard.isnotfound.model.enums.*;
 import com.bastard.isnotfound.model.inventario.*;
+import com.bastard.isnotfound.model.seguridad.Modulo;
+import com.bastard.isnotfound.model.seguridad.Rol;
 import com.bastard.isnotfound.model.seguridad.Usuario;
 import com.bastard.isnotfound.model.ventas.Cliente;
 import com.bastard.isnotfound.repository.seguridad.UsuarioRepository;
+import com.bastard.isnotfound.repository.seguridad.ModuloRepository;
 import com.bastard.isnotfound.repository.empresa.SerieRepository;
 import com.bastard.isnotfound.repository.inventario.ProductoSucursalRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -30,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.*;
+import static com.bastard.isnotfound.integration.PdfErpTestSupport.textoPdf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -52,6 +59,8 @@ class AislamientoSucursalesErpTest {
         private UsuarioRepository usuarios;
         @Autowired
         private SerieRepository series;
+        @Autowired
+        private ModuloRepository modulos;
         @Autowired
         private ProductoSucursalRepository productosSucursales;
         @Value("${inicial.admin.correo}")
@@ -201,6 +210,77 @@ class AislamientoSucursalesErpTest {
                 assertThat(p.get("stockFisico").decimalValue()).isEqualByComparingTo(fisico);
                 assertThat(p.get("stockReservado").decimalValue()).isEqualByComparingTo(reserva);
                 assertThat(p.get("stockDisponible").decimalValue()).isEqualByComparingTo(disponible);
+        }
+
+        @Test
+        void pdfProformaExigeVentasYRespetaLaSucursal() throws Exception {
+                String proforma = json.readTree(mvc.perform(post("/api/proforma/crear")
+                                .header("Authorization", "Bearer " + tokenA)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json.writeValueAsString(new CrearProformaRequest(cliente.getId(), Moneda.USD,
+                                                null, null, List.of(new ItemProformaRequest(producto.getId(),
+                                                BigDecimal.ONE, new BigDecimal("10.4567"), BigDecimal.ZERO))))))
+                                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString())
+                                .path("id").asText();
+                String ruta = "/api/proforma/" + proforma + "/pdf";
+                a.getEmpresa().setRazonSocial("Emisor vigente de proforma");
+                em.flush();
+                byte[] pdf = mvc.perform(get(ruta).header("Authorization", "Bearer " + tokenA))
+                                .andExpect(status().isOk())
+                                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                                .andExpect(header().string("Content-Disposition", "attachment; filename=proforma-" + proforma + ".pdf"))
+                                .andReturn().getResponse().getContentAsByteArray();
+                assertThat(textoPdf(pdf)).contains("Emisor vigente de proforma", "10.4567", "US$ 12.34", "Fecha de vencimiento");
+                mvc.perform(get(ruta).header("Authorization", "Bearer " + tokenB))
+                                .andExpect(status().isNotFound());
+                mvc.perform(get("/api/proforma/" + UUID.randomUUID() + "/pdf")
+                                .header("Authorization", "Bearer " + tokenA)).andExpect(status().isNotFound());
+                mvc.perform(get(ruta).header("Authorization", "Bearer " + tokenConModulos(Set.of())))
+                                .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void pdfGreInternaExigeAlmacenesYUsaElEmisorHistorico() throws Exception {
+                Almacen destino = almacen(a, "D" + UUID.randomUUID().toString().substring(0, 6));
+                a.getEmpresa().setRazonSocial("Emisor histórico de guía");
+                a.getEmpresa().setDireccionFiscal("Dirección fiscal histórica de guía");
+                em.flush();
+                var solicitud = new RegistrarTrasladoRequest(almacenA.getId(), destino.getId(), "PUBLICO",
+                                "20987654321", "Transporte de prueba", null, null, null, null, null,
+                                List.of(new RegistrarTrasladoRequest.DetalleTrasladoRequest(producto.getId(), BigDecimal.ONE)));
+                var traslado = json.readTree(mvc.perform(post("/api/traslado/registrar")
+                                .header("Authorization", "Bearer " + tokenA)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json.writeValueAsString(solicitud)))
+                                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+                String ruta = "/api/gre/" + traslado.path("guiaRemision").path("id").asText() + "/pdf";
+                a.getEmpresa().setRazonSocial("Emisor actualizado");
+                a.getEmpresa().setDireccionFiscal("Dirección fiscal actualizada");
+                em.flush();
+                byte[] pdf = mvc.perform(get(ruta).header("Authorization", "Bearer " + tokenA))
+                                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+                assertThat(textoPdf(pdf)).contains("Emisor histórico de guía", "Dirección fiscal histórica de guía")
+                                .doesNotContain("Emisor actualizado", "Dirección fiscal actualizada");
+                mvc.perform(get(ruta).header("Authorization", "Bearer " + tokenB)).andExpect(status().isNotFound());
+                String tokenVentas = tokenConModulos(Set.of(modulos.findByCodigo("VENTAS").orElseThrow()));
+                mvc.perform(get(ruta).header("Authorization", "Bearer " + tokenVentas)).andExpect(status().isForbidden());
+        }
+
+        private String tokenConModulos(Set<Modulo> autoridades) throws Exception {
+                Rol rol = new Rol();
+                rol.setNombre("Consulta " + UUID.randomUUID());
+                rol.setModulos(autoridades);
+                em.persist(rol);
+                Usuario consulta = new Usuario();
+                consulta.setSucursal(a);
+                consulta.setRol(rol);
+                consulta.setNombre("Usuario");
+                consulta.setApellido("Consulta");
+                consulta.setCorreo("consulta." + UUID.randomUUID() + "@test.com");
+                consulta.setPasswordHash(admin.getPasswordHash());
+                em.persist(consulta);
+                em.flush();
+                return login(consulta.getCorreo(), a.getId());
         }
 
         @Test

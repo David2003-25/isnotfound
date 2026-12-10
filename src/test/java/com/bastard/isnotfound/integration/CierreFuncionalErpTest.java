@@ -66,6 +66,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static com.bastard.isnotfound.integration.PdfErpTestSupport.textoPdf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -437,7 +438,10 @@ class CierreFuncionalErpTest {
                                 .andExpect(status().isOk())
                                 .andExpect(content().contentType(MediaType.APPLICATION_PDF))
                                 .andReturn().getResponse().getContentAsByteArray();
-                assertThat(new String(grePdf, 0, 4)).isEqualTo("%PDF");
+                assertThat(textoPdf(grePdf)).contains("GUÍA DE REMISIÓN REMITENTE", "[X] Venta", "Privado",
+                                "ABC-123", "12345678", "Chofer Uno", "Q12345678", "Av. Cliente 456",
+                                "Documento de referencia", "Firma de conformidad", "Uso académico · Emisión no enviada a SUNAT")
+                                .doesNotContain("RUC del transportista");
 
                 // 8. NC CANCELACION_PARCIAL 100 -> 700 / 100 / 0 / 600
                 JsonNode facturaNode = objectMapper.readTree(mockMvc.perform(get("/api/comprobante/buscar/" + facturaId)
@@ -566,13 +570,25 @@ class CierreFuncionalErpTest {
                 assertThat(det.get("entregaNeta").decimalValue()).isEqualByComparingTo("250.000");
 
                 // 11. Traslado de 20 unidades aptas (stock global sin cambios)
-                postJson("/api/traslado/registrar", token,
-                                new RegistrarTrasladoRequest(alm1Id, alm2Id, "PRIVADO",
-                                                null, null, "XYZ-999", "87654321", "Chofer Dos", "Q87654321",
-                                                "Traslado aptas",
+                JsonNode traslado = objectMapper.readTree(postJson("/api/traslado/registrar", token,
+                                new RegistrarTrasladoRequest(alm1Id, alm2Id, "PUBLICO",
+                                                "20987654321", "Transporte Público de Prueba", null, null, null, null,
+                                                null,
                                                 List.of(new RegistrarTrasladoRequest.DetalleTrasladoRequest(prodId,
                                                                 new BigDecimal("20.000")))),
-                                201);
+                                201));
+                JsonNode guiaTraslado = traslado.path("guiaRemision");
+                long correlativoGreEmitida = correlativo(serieGreId);
+                byte[] pdfTraslado = mockMvc.perform(get("/api/gre/" + guiaTraslado.path("id").asText() + "/pdf")
+                                .header("Authorization", "Bearer " + token))
+                                .andExpect(status().isOk())
+                                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                                .andReturn().getResponse().getContentAsByteArray();
+                assertThat(textoPdf(pdfTraslado)).contains(guiaTraslado.path("numeroCompleto").asText(),
+                                "[X] Traslado entre establecimientos", "Público", "20987654321", "Transporte Público de Prueba",
+                                "Uso académico · Emisión no enviada a SUNAT")
+                                .doesNotContain("Placa", "DNI conductor", "Observaciones");
+                assertThat(correlativo(serieGreId)).isEqualTo(correlativoGreEmitida);
                 verificarStocks(token, prodId, "740.000", "100.000", "0.000", "640.000");
 
                 // 12. Verificar Kardex (compra +1000, GRE -300, devolución +50, baja -10,
